@@ -17,5 +17,18 @@
     "abort": {
       "already_configured": "This touchdisplay is already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Brunner Heating options",
+        "description": "Saving screenshots writes every frame of each poll to its own folder under /config/brunner_screenshots/, with a run.json of the values read. Useful for checking misreads; leave it off otherwise.",
+        "data": {
+          "scan_interval": "Poll interval (seconds)",
+          "save_screenshots": "Save screenshots of every poll",
+          "screenshot_retention": "Number of poll folders to keep"
+        }
+      }
+    }
   }
 }

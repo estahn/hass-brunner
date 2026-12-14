@@ -64,7 +64,21 @@ def _modal_present(image: Image.Image, landmarks: dict) -> bool:
     )
 
 
-def _navigate_and_capture(host, port, taps, settle, landmark_box, landmarks, name):
+CaptureHook = Callable[[str, Image.Image], None]
+
+
+def _grab(host: str, port: int, label: str, on_capture: CaptureHook | None) -> Image.Image:
+    """Capture the framebuffer as an image and hand it to ``on_capture``."""
+    frame = capture_once(host, port)
+    image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+    if on_capture is not None:
+        on_capture(label, image)
+    return image
+
+
+def _navigate_and_capture(
+    host, port, taps, settle, landmark_box, landmarks, name, on_capture=None
+):
     """Run a tap sequence and capture; if a landmark check fails, retry once.
 
     Returns ``(image, confirmed)``. ``confirmed`` is False when the screen's
@@ -75,8 +89,8 @@ def _navigate_and_capture(host, port, taps, settle, landmark_box, landmarks, nam
     for attempt in (1, 2):
         for tap in taps:
             tap_once(host, port, *tap, settle=settle)
-        frame = capture_once(host, port)
-        image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+        label = name if attempt == 1 else f"{name}_retry"
+        image = _grab(host, port, label, on_capture)
         if landmark_box is None or not refs:
             return image, True
         if any(landmark_matches(image, landmark_box, ref) for ref in refs):
@@ -98,19 +112,24 @@ def read_all(
     enum_screens: tuple[EnumScreen, ...] = ENUM_SCREENS,
     on_screen: Callable[[str, Image.Image], None] | None = None,
     require_screensaver: bool = True,
+    on_capture: CaptureHook | None = None,
 ) -> dict[str, object]:
     """Navigate every screen and read its regions, one tap per VNC connection.
 
     Returns a flat ``{sensor_key: value}`` dict (numbers, enum strings, and a
     derived ``bwp_running`` bool). Unreadable regions map to None.
+
+    ``on_screen(name, image)`` gets the final frame of each screen read.
+    ``on_capture(label, image)`` gets *every* frame, in capture order: the
+    screensaver check, the dialog checks and each navigation attempt (a retry
+    is labelled ``<screen>_retry``). Used to save screenshots per run.
     """
     landmarks = load_landmarks()
     values: dict[str, object] = {}
     # Only take over the panel while its screensaver is showing (nobody is using
     # it). Otherwise leave it alone; the coordinator retries shortly.
     if require_screensaver:
-        frame = capture_once(host, port)
-        image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+        image = _grab(host, port, "screensaver", on_capture)
         if not is_screensaver(image):
             raise PanelInUseError("Brunner panel is in use (no screensaver); not scanning")
         tap_once(host, port, *_WAKE_TAP, settle=1.0)
@@ -119,8 +138,7 @@ def read_all(
     # Try once to dismiss it with "esc"; if it's still up, skip this poll so the
     # coordinator marks entities unavailable instead of publishing garbage.
     for attempt in (1, 2):
-        frame = capture_once(host, port)
-        image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+        image = _grab(host, port, f"dialog_check_{attempt}", on_capture)
         if not _modal_present(image, landmarks):
             break
         if attempt == 1:
@@ -136,7 +154,8 @@ def read_all(
         tap_once(host, port, *tap, settle=0.5)
     for screen in screens:
         image, ok = _navigate_and_capture(
-            host, port, screen.taps, settle, screen.landmark, landmarks, screen.name
+            host, port, screen.taps, settle, screen.landmark, landmarks, screen.name,
+            on_capture,
         )
         if on_screen is not None:
             on_screen(screen.name, image)
@@ -155,7 +174,8 @@ def read_all(
     if enum_matcher is not None:
         for screen in enum_screens:
             image, ok = _navigate_and_capture(
-                host, port, screen.taps, settle, screen.landmark, landmarks, screen.name
+                host, port, screen.taps, settle, screen.landmark, landmarks, screen.name,
+                on_capture,
             )
             if on_screen is not None:
                 on_screen(screen.name, image)

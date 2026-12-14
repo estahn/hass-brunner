@@ -295,3 +295,138 @@ def test_guard_allows_midnight_reset():
 def test_guard_holds_value_when_unread():
     new, rej = _guard({"bwp_energy_today": 17.9}, {"bwp_energy_today": None})
     assert new["bwp_energy_today"] == 17.9
+
+
+# --- Per-run screenshot saving -----------------------------------------------
+
+screenshots = _load("brunner_screenshots_test", os.path.join(_BRUNNER, "screenshots.py"))
+
+
+def _img(color=(0, 0, 0)):
+    return Image.new("RGB", (8, 8), color)
+
+
+def test_run_recorder_writes_numbered_pngs_and_summary(tmp_path):
+    import json
+    from datetime import datetime
+
+    rec = screenshots.RunRecorder(str(tmp_path), 5, now=datetime(2026, 12, 14, 15, 30, 0))
+    rec("screensaver", _img())
+    rec("bwp_sensors", _img((255, 255, 255)))
+    rec("bwp_sensors_retry", _img())
+    rec.finish("ok", {"bwp_flow_rate": 1.5})
+    run = tmp_path / "20261214-153000"
+    assert sorted(p.name for p in run.iterdir()) == [
+        "01_screensaver.png",
+        "02_bwp_sensors.png",
+        "03_bwp_sensors_retry.png",
+        "run.json",
+    ]
+    summary = json.loads((run / "run.json").read_text())
+    assert summary["outcome"] == "ok"
+    assert summary["values"] == {"bwp_flow_rate": 1.5}
+    assert summary["screenshots"][0] == "01_screensaver.png"
+
+
+def test_run_recorder_same_second_gets_own_folder(tmp_path):
+    from datetime import datetime
+
+    t = datetime(2026, 12, 14, 15, 30, 0)
+    for _ in range(2):
+        rec = screenshots.RunRecorder(str(tmp_path), 5, now=t)
+        rec("screensaver", _img())
+        rec.finish("ok")
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "20261214-153000",
+        "20261214-153000-2",
+    ]
+
+
+def test_run_recorder_drops_panel_in_use_runs(tmp_path):
+    rec = screenshots.RunRecorder(str(tmp_path), 5)
+    rec("screensaver", _img((200, 200, 200)))
+    rec.finish(screenshots.OUTCOME_PANEL_IN_USE)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_run_recorder_prunes_oldest_beyond_retention(tmp_path):
+    from datetime import datetime, timedelta
+
+    (tmp_path / "keep-me").mkdir()  # not a run folder: never pruned
+    t0 = datetime(2026, 12, 14, 12, 0, 0)
+    for i in range(5):
+        rec = screenshots.RunRecorder(str(tmp_path), 3, now=t0 + timedelta(minutes=i))
+        rec("screensaver", _img())
+        rec.finish("ok")
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "20261214-120200",
+        "20261214-120300",
+        "20261214-120400",
+        "keep-me",
+    ]
+
+
+def test_run_recorder_survives_unwritable_base(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    rec = screenshots.RunRecorder(str(blocker / "sub"), 3)
+    rec("screensaver", _img())  # must not raise
+    rec.finish("ok")
+
+
+def _load_reader():
+    """Import reader.py with its package-relative imports, skipping __init__.py
+    (which needs Home Assistant)."""
+    import importlib
+    import types
+
+    pkg = types.ModuleType("brunner_pkg_test")
+    pkg.__path__ = [_BRUNNER]
+    sys.modules["brunner_pkg_test"] = pkg
+    return importlib.import_module("brunner_pkg_test.reader")
+
+
+def test_read_all_hands_every_capture_to_on_capture(monkeypatch):
+    reader = _load_reader()
+    saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
+    ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    frames = iter([saver] + [ui] * 50)
+
+    class _Frame:
+        def __init__(self, im):
+            self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
+
+    monkeypatch.setattr(reader, "capture_once", lambda h, p: _Frame(next(frames)))
+    monkeypatch.setattr(reader, "tap_once", lambda *a, **k: None)
+    Screen = reader.Screen
+    screens = (Screen(name="nolandmark", taps=(), regions=(), landmark=None),)
+    seen = []
+    reader.read_all(
+        "h", 0, ocr=None, screens=screens, enum_screens=(),
+        on_capture=lambda label, im: seen.append(label),
+    )
+    assert seen == ["screensaver", "dialog_check_1", "nolandmark"]
+
+
+def test_read_all_labels_navigation_retry(monkeypatch):
+    reader = _load_reader()
+    saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
+    ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    frames = iter([saver] + [ui] * 50)
+
+    class _Frame:
+        def __init__(self, im):
+            self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
+
+    monkeypatch.setattr(reader, "capture_once", lambda h, p: _Frame(next(frames)))
+    monkeypatch.setattr(reader, "tap_once", lambda *a, **k: None)
+    # A landmark that never matches forces the one retry.
+    monkeypatch.setattr(reader, "load_landmarks", lambda: {"lost": object()})
+    monkeypatch.setattr(reader, "landmark_matches", lambda *a, **k: False)
+    screens = (reader.Screen(name="lost", taps=(), landmark=(0, 0, 1, 1)),)
+    seen = []
+    reader.read_all(
+        "h", 0, ocr=None, screens=screens, enum_screens=(),
+        on_capture=lambda label, im: seen.append(label),
+    )
+    assert seen == ["screensaver", "dialog_check_1", "lost", "lost_retry"]

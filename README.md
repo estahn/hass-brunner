@@ -45,6 +45,18 @@ it. If someone is, the poll is skipped (sensors keep their last values) and
 retried every minute until the screensaver is back (~1 min after the last
 touch). The default interval is deliberately slow (5 min).
 
+### Saving screenshots (debugging)
+
+To see exactly what the integration saw, turn on **Save screenshots of every
+poll** under *Settings → Devices & services → Brunner Heating → Configure*.
+Each poll then writes its own folder,
+`/config/brunner_screenshots/<entry id>/YYYYmmdd-HHMMSS/`, containing every
+captured frame as a numbered PNG (screensaver check, dialog checks, each screen
+and any navigation retry, in capture order) and a `run.json` with the outcome
+and the raw values read. Only the newest *N* folders are kept (default 50, set
+in the same dialog). Polls skipped because someone was using the panel are not
+saved. Leave it off in normal use.
+
 ## Energy dashboard
 
 The heat pump's electrical consumption is read from *Heizung → BWP →

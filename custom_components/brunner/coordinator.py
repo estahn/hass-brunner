@@ -20,11 +20,22 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_HOST, CONF_PORT, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+from .const import (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_SAVE_SCREENSHOTS,
+    CONF_SCAN_INTERVAL,
+    CONF_SCREENSHOT_RETENTION,
+    DEFAULT_SAVE_SCREENSHOTS,
+    DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SCREENSHOT_RETENTION,
+    SCREENSHOT_DIR,
+)
 from .counters import guard_counters
 from .enums import EnumMatcher
 from .ocr import GlyphOcr
 from .reader import ModalPresentError, PanelInUseError, read_all
+from .screenshots import OUTCOME_OK, OUTCOME_PANEL_IN_USE, RunRecorder
 from .vnc import BrunnerVncError
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +57,14 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
         self._enums: EnumMatcher | None = None
         self._scan_interval = timedelta(seconds=interval)
         self._last_scan = None
+        # Optional per-run screenshot folders (off by default).
+        self._save_screenshots: bool = entry.options.get(
+            CONF_SAVE_SCREENSHOTS, DEFAULT_SAVE_SCREENSHOTS
+        )
+        self._screenshot_retention: int = entry.options.get(
+            CONF_SCREENSHOT_RETENTION, DEFAULT_SCREENSHOT_RETENTION
+        )
+        self._screenshot_dir = hass.config.path(SCREENSHOT_DIR, entry.entry_id)
         super().__init__(
             hass,
             _LOGGER,
@@ -85,11 +104,35 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             self._ocr = GlyphOcr.load()
         if self._enums is None:
             self._enums = EnumMatcher.load()
+        recorder = (
+            RunRecorder(self._screenshot_dir, self._screenshot_retention)
+            if self._save_screenshots
+            else None
+        )
+        outcome, error, values = "error", None, None
         try:
-            return read_all(self._host, self._port, self._ocr, self._enums)
+            values = read_all(
+                self._host, self._port, self._ocr, self._enums, on_capture=recorder
+            )
+            outcome = OUTCOME_OK
+            return values
+        except PanelInUseError:
+            outcome = OUTCOME_PANEL_IN_USE
+            raise
         except ModalPresentError as err:
+            outcome, error = "dialog_open", str(err)
             # A dialog is open on the panel: keep the last values and mark the
             # entities unavailable rather than publishing frozen-frame garbage.
             raise UpdateFailed(str(err)) from err
         except BrunnerVncError as err:
+            outcome, error = "vnc_error", str(err)
             raise UpdateFailed(f"Brunner display unreachable: {err}") from err
+        except Exception as err:
+            error = repr(err)
+            raise
+        finally:
+            if recorder is not None:
+                try:
+                    recorder.finish(outcome, values, error)
+                except Exception:  # never let debugging output break a poll
+                    _LOGGER.exception("Brunner: saving screenshots failed")
