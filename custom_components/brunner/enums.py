@@ -45,10 +45,13 @@ class EnumMatcher:
     """Matches enum regions to the nearest seeded state label."""
 
     def __init__(self, templates: dict[str, np.ndarray]) -> None:
-        # keys are "<field>::<label>"
+        # keys are "<field>::<label>" or "<field>::<label>@<lang>": the same
+        # state can be seeded once per panel UI language (e.g. "Heating" and
+        # "Heizen" both map to "heating").
         self._by_field: dict[str, list[tuple[str, np.ndarray]]] = {}
         for key, tpl in templates.items():
             field, label = key.split("::", 1)
+            label = label.split("@", 1)[0]
             self._by_field.setdefault(field, []).append((label, tpl))
 
     @classmethod
@@ -84,8 +87,11 @@ class EnumMatcher:
 # --- Screen landmark verification -------------------------------------------
 # A navigation tap is occasionally dropped, leaving the wrong screen showing.
 # Each screen has a static label region; comparing it to a seeded reference
-# confirms the screen before its values are trusted.
-LANDMARK_THRESHOLD = 0.04
+# confirms the screen before its values are trusted. The UI is static, so the
+# right screen scores ~0.000 against its reference; the closest *wrong* screen
+# measured 0.022 (both languages, all screens), so 0.04 let wrong screens pass.
+# Each UI language has its own references ("<screen>@de").
+LANDMARK_THRESHOLD = 0.012
 
 
 def load_landmarks(path: str | None = None) -> dict[str, np.ndarray]:

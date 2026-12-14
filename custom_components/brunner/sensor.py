@@ -16,6 +16,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    UnitOfEnergy,
     UnitOfPower,
     UnitOfPressure,
     UnitOfTemperature,
@@ -63,6 +64,15 @@ def _power(key: str, name: str) -> BrunnerSensorDescription:
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
+    )
+
+
+def _energy(key: str, name: str) -> BrunnerSensorDescription:
+    return BrunnerSensorDescription(
+        key=key, value_key=key, name=name,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
     )
 
 
@@ -118,6 +128,13 @@ SENSORS: tuple[BrunnerSensorDescription, ...] = (
     BrunnerSensorDescription(
         key="stove_state", value_key="stove_state", name="Stove state",
     ),
+    # Heat pump energy (Heizung -> BWP -> Waermeertraege / BWP Verbrauch).
+    # Electrical consumption is the Energy-dashboard source ("Individual
+    # devices"); "today" has 0.1 kWh resolution and resets at midnight, which
+    # total_increasing handles. The lifetime total is whole kWh only.
+    _energy("bwp_energy_today", "Heat pump energy consumption today"),
+    _energy("bwp_energy_total", "Heat pump energy consumption total"),
+    _energy("bwp_heat_today", "Heat pump heat produced today"),
     # Text enums (whole-region template match; None when state not yet seeded)
     BrunnerSensorDescription(
         key="bwp_status", value_key="bwp_status", name="Heat pump status",

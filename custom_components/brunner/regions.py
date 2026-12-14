@@ -22,6 +22,8 @@ class Region:
     box: tuple[int, int, int, int]
     invert: bool = False
     scale: float = 1.0
+    # German digit grouping possible ("1.726 kWh"); see GlyphOcr.read_number.
+    thousands: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +130,34 @@ SCREENS: tuple[Screen, ...] = (
             EnumRegion("stove_state", "stove_state", (148, 396, 345, 424)),
         ),
         landmark=(152, 122, 290, 142),  # "Comb.chamber" label
+    ),
+)
+
+
+# Heat pump energy counters: Heizung tab -> BWP (Waermepumpe) -> "Waermeertraege"
+# shows heat produced; its down-arrow scrolls to "BWP Verbrauch", the heat pump's
+# ELECTRICAL consumption (the Energy-dashboard source). Values are right-aligned
+# "<n> kWh"; boxes stop just left of the fixed-width "kWh" unit, which otherwise
+# runs into the number in this small font. Cumulative values switch to German
+# digit grouping past 999 ("1.726 kWh"), hence thousands=True.
+_HEAT_YIELD_TAPS = (TAB_HEIZUNG, (280, 45), (497, 398))
+SCREENS = SCREENS + (
+    Screen(
+        "bwp_heat_yield",
+        taps=_HEAT_YIELD_TAPS,
+        regions=(
+            Region("bwp_heat_today", (240, 142, 307, 162), thousands=True),
+        ),
+        landmark=(28, 120, 72, 400),  # rotated "BWP 13" title
+    ),
+    Screen(
+        "bwp_consumption",
+        taps=_HEAT_YIELD_TAPS + ((48, 398),),  # scroll down to "BWP Verbrauch"
+        regions=(
+            Region("bwp_energy_today", (240, 142, 307, 162), thousands=True),
+            Region("bwp_energy_total", (480, 328, 574, 348), thousands=True),
+        ),
+        landmark=(28, 120, 72, 400),  # rotated "BWP Verbrauch" title
     ),
 )
 

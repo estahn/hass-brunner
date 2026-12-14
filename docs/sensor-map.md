@@ -182,6 +182,16 @@ Archive is rolling 2 h graphs only — no history backfill.
   `scripts/train_landmarks.py`): a dropped tap that lands on the wrong screen is
   detected and the navigation retried once. This fixed an intermittent
   wrong-screen misread (hot-water setpoint reading 0).
+- Blocking-dialog guard: a PIN/setpoint keypad left open on the panel overlays
+  every screen and swallows navigation taps, so the poller would otherwise
+  capture a frozen frame and publish garbage (seen live: a 1 113 331 C flow temp
+  plus ~11 `unknown`s, clock frozen). The reader matches the modal's title bar
+  (`modal` landmark in `landmarks.npz`, seeded by `scripts/train_modal.py` from
+  `docs/screens/modal-pin.png`), presses the keypad's `esc` once to dismiss it,
+  and if it persists raises `ModalPresentError` → `UpdateFailed` so the entities
+  go `unavailable` instead of recording nonsense. Clean screens score >= 0.061
+  against the template, modal frames ~0.0; threshold 0.03. Covered by
+  `tests/test_ocr_offline.py`.
 
 ## Fireplace (Heizung -> Fireplace screen)
 - `stove_flow_temp` (S12/T2/ST34 Wood) and `stove_return_temp` (Return) read from
@@ -192,6 +202,36 @@ Archive is rolling 2 h graphs only — no history backfill.
 - The refill signal of choice: pump On->Off while the combustion chamber is still
   hot = fire burning down, time to add wood. BRUNNER's own "Reloading info"
   (Nachlegehinweis) hint is in EOS -> Menu and was found switched OFF.
+
+## Screensaver gate, German UI, energy (2026-12-14)
+- **Screensaver gate**: a poll only runs while the panel shows its clock
+  screensaver (`screensaver.py`: >85 % near-black pixels + some bright ink;
+  measured clock 0.99, UI < 0.01). The panel returns to the clock ~60 s after
+  the last touch; passive VNC captures don't wake it. Not on the clock ->
+  `PanelInUseError` -> the coordinator keeps the last values and retries every
+  60 s. The first tap (EOS tab, harmless) wakes the panel.
+- **German UI**: the panel was switched to German (Sensoren, Menü, Heizen, Aus).
+  English landmarks/enums still sat under the old 0.04 threshold by luck
+  (0.012–0.036). Landmarks and enum templates now have per-language entries
+  (`<screen>@de`, `<field>::<label>@de`; same sensor values in either language).
+  `scripts/train_landmarks.py --lang de` merges instead of overwriting.
+- **Landmark threshold 0.04 -> 0.012**: right screen scores 0.000, closest
+  wrong screen 0.022 — at 0.04 HC1's landmark "matched" the energy pages.
+  A screen that still isn't confirmed after the retry now yields None for its
+  values instead of OCR'ing the wrong screen (seen live: `dhw_set_temp` = 0
+  read off the system overview).
+- **Energy**: Heizung -> BWP (280,45) -> Wärmeerträge (497,398) shows heat
+  produced (Heute / Gestern / 5 Tage / 4 Wochen / 6 Monate / per year); its
+  down arrow (48,398) scrolls to **BWP Verbrauch**, the electrical consumption,
+  with the same rows plus **Gesamt** (lifetime). Read: consumption today +
+  total, heat today. Values > 999 use German grouping (`1.726 kWh`), handled by
+  `Region(thousands=True)`. Boxes stop left of the "kWh" unit, which otherwise
+  runs into the number in this 10 px font. A 10 px `7` is as narrow as a `1`;
+  `ocr.py` now tells them apart by where the bottom stroke sits.
+- `stove_state` German states: `burn_off` ("Stufe 3 - Abbrand"), `burn_out`
+  ("Stufe 4 - Ausbrand" — the natural reload-wood signal).
+- The blocking-dialog (`modal`) reference is English-only; a German keypad
+  dialog may not be recognised until one is captured and seeded.
 
 ## Still open
 - Fan % and compressor rev/s: rendered in a ~6px pill font, too small to OCR

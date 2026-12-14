@@ -36,6 +36,28 @@ SEEDS = [
             "stove_state": "lighting_up",  # "Stage 1 Light-up"
         },
     ),
+    # German UI. Same state labels, "@de" suffix (the matcher strips it), so
+    # the sensor value doesn't change with the panel language.
+    (
+        "docs/screens/bwp-status-de.png",
+        {
+            "bwp_status": "standby@de",  # "1 STAND BY"
+            "bwp_mode": "heating@de",    # "Heizen"
+            "bwp_defrost": "off@de",     # "Aus"
+        },
+    ),
+    (
+        "docs/screens/eos-stove-de.png",
+        {
+            "stove_state": "burn_off@de",  # "Stufe 3 - Abbrand"
+        },
+    ),
+    (
+        "docs/screens/eos-stove-ausbrand-de.png",
+        {
+            "stove_state": "burn_out@de",  # "Stufe 4 - Ausbrand"
+        },
+    ),
 ]
 
 # Enum boxes come from both the dedicated enum screens and any enum_regions

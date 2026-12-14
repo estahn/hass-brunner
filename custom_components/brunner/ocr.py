@@ -25,6 +25,7 @@ they are never OCR'd.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -62,11 +63,20 @@ class GlyphOcr:
 
     # -- public --------------------------------------------------------------
     def read_number(
-        self, image: Image.Image, box: tuple[int, int, int, int], invert: bool = False
+        self,
+        image: Image.Image,
+        box: tuple[int, int, int, int],
+        invert: bool = False,
+        thousands: bool = False,
     ) -> float | None:
-        """Return the numeric value in ``box`` (``image`` is a full frame)."""
+        """Return the numeric value in ``box`` (``image`` is a full frame).
+
+        ``thousands``: the field may use German digit grouping (``1.726 kWh``).
+        The OCR cannot tell ``.`` from ``,``, so for such fields a separator
+        followed by exactly three digits is read as grouping, not a decimal.
+        """
         text = self.read_text(image, box, invert)
-        return parse_number(text)
+        return parse_number(text, thousands=thousands)
 
     def read_text(
         self, image: Image.Image, box: tuple[int, int, int, int], invert: bool = False
@@ -127,12 +137,27 @@ class GlyphOcr:
         # '1' is a full-height but distinctly narrow stroke; template SSD alone
         # confuses it with '3' at tiny sizes, so recognise it by shape here.
         if bh >= ref_h * 0.7 and gw <= ref_h * 0.45:
+            # ...but in the smallest (10 px) font a '7' is just as narrow. A '7'
+            # slants down to the LEFT, so its bottom ink sits at the left edge,
+            # whereas a '1' ends in a centred/right stem or a full-width base.
+            if gw >= 3 and _bottom_centroid(g.bitmap) < 0.35:
+                return "7"
             return "1"
         if self._stack is None:
             return "?"
         norm = _normalise(g.bitmap)
         diffs = ((self._stack - norm) ** 2).sum(axis=(1, 2))
         return self._chars[int(diffs.argmin())]
+
+
+def _bottom_centroid(bitmap: np.ndarray) -> float:
+    """Horizontal ink centroid of the bottom 30% of a glyph, as 0..1 of width."""
+    h, w = bitmap.shape
+    bottom = bitmap[int(h * 0.7) :, :]
+    cols = np.nonzero(bottom)[1]
+    if cols.size == 0 or w <= 1:
+        return 0.5
+    return float(cols.mean()) / (w - 1)
 
 
 def _segment(ink: np.ndarray) -> list[_Glyph]:
@@ -187,10 +212,17 @@ def _normalise(bitmap: np.ndarray) -> np.ndarray:
     return canvas
 
 
-def parse_number(text: str) -> float | None:
+_GROUPED = re.compile(r"^-?\d{1,3}(\.\d{3})+$")
+
+
+def parse_number(text: str, thousands: bool = False) -> float | None:
     """Parse the display's number format (German comma, stray spaces)."""
     if not text:
         return None
+    if thousands:
+        compact = text.replace(",", ".").replace(" ", "")
+        if _GROUPED.match(compact):
+            return float(compact.replace(".", ""))
     cleaned = text.replace(",", ".").replace(" ", "")
     # keep only number-ish characters
     buf = []

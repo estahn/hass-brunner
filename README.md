@@ -39,8 +39,29 @@ Since VNC exposes only pixels, this integration:
 3. captures the framebuffer and OCRs fixed regions into values,
 4. publishes them as Home Assistant sensors.
 
-Each poll briefly takes over the local display (as a cloud session does), so the
-default poll interval is deliberately slow (5 min).
+Each poll briefly takes over the local display (as a cloud session does), so it
+only runs while the panel shows its **clock screensaver**, i.e. nobody is using
+it. If someone is, the poll is skipped (sensors keep their last values) and
+retried every minute until the screensaver is back (~1 min after the last
+touch). The default interval is deliberately slow (5 min).
+
+## Energy dashboard
+
+The heat pump's electrical consumption is read from *Heizung → BWP →
+Wärmeerträge → ▼ (BWP Verbrauch)*:
+
+- `sensor.brunner_heating_heat_pump_energy_consumption_today` — kWh, 0.1 kWh
+  resolution, resets at midnight. **Use this one** under *Settings → Energy →
+  Individual devices*.
+- `sensor.brunner_heating_heat_pump_energy_consumption_total` — lifetime kWh
+  (whole kWh only).
+- `sensor.brunner_heating_heat_pump_heat_produced_today` — thermal kWh, for a
+  real daily COP (heat produced ÷ consumption).
+
+All are `total_increasing`. Because one OCR misread would otherwise put a
+permanent spike in the statistics, readings a real meter can't produce (a drop
+other than the midnight reset, or a rise faster than 30 kW) are rejected and
+the previous value kept ([`counters.py`](custom_components/brunner/counters.py)).
 
 ## OCR approach
 
