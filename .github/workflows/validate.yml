@@ -34,4 +34,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-test.txt
-      - run: pytest tests/test_ocr_offline.py -q
+      - run: pytest tests/test_ocr_offline.py tests/test_backoff.py -q

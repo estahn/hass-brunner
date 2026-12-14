@@ -209,7 +209,8 @@ Archive is rolling 2 h graphs only — no history backfill.
   measured clock 0.99, UI < 0.01). The panel returns to the clock ~60 s after
   the last touch; passive VNC captures don't wake it. Not on the clock ->
   `PanelInUseError` -> the coordinator keeps the last values and retries every
-  60 s. The first tap (EOS tab, harmless) wakes the panel.
+  60 s. The first tap (EOS tab, harmless) wakes the panel. (Retry timing
+  replaced by the backoff below.)
 - **German UI**: the panel was switched to German (Sensoren, Menü, Heizen, Aus).
   English landmarks/enums still sat under the old 0.04 threshold by luck
   (0.012–0.036). Landmarks and enum templates now have per-language entries
@@ -232,6 +233,22 @@ Archive is rolling 2 h graphs only — no history backfill.
   ("Stufe 4 - Ausbrand" — the natural reload-wood signal).
 - The blocking-dialog (`modal`) reference is English-only; a German keypad
   dialog may not be recognised until one is captured and seeded.
+
+## Screensaver backoff (2026-12-14)
+- **Setup no longer fails while the panel is in use.** Setup only checks the
+  display answers (one passive capture, `ConfigEntryNotReady` if not), then
+  runs the first full poll in the background. Entities stay `unknown` until it
+  succeeds.
+- **Retry timing** (`backoff.py`): the panel's screensaver timeout T isn't on
+  any mapped screen, so it's measured. After each successful poll the
+  coordinator knows its own last tap; passive captures every 5 s (no taps, so
+  they don't wake the panel) find when the clock is back. T = smallest of the
+  last 5 samples (a person touching the panel only makes a sample longer;
+  sampling adds up to 5 s). Default 60 s until measured; not persisted, so it
+  is re-learned after a restart. The watch stops 10 s before the next poll and
+  is cancelled when a poll starts.
+- Panel in use -> retry after T + 10 s, then 2x, 4x, ... capped at the scan
+  interval (minimum 30 s); a successful poll resets it.
 
 ## Still open
 - Fan % and compressor rev/s: rendered in a ~6px pill font, too small to OCR

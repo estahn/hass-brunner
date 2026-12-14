@@ -52,6 +52,12 @@ class PanelInUseError(RuntimeError):
     """The screensaver isn't showing, so someone may be using the panel."""
 
 
+def screensaver_showing(host: str, port: int) -> bool:
+    """Passive check: one capture, no tap, so it never wakes the panel."""
+    frame = capture_once(host, port)
+    return is_screensaver(Image.frombytes("RGB", (frame.width, frame.height), frame.rgb))
+
+
 def _landmark_refs(landmarks: dict, name: str) -> list:
     """All references for a screen: ``name`` plus per-language ``name@xx``."""
     return [v for k, v in landmarks.items() if k == name or k.startswith(name + "@")]

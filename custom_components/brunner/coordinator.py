@@ -6,13 +6,16 @@ and OCRs fixed regions into values.
 
 A poll only runs while the panel shows its clock screensaver, i.e. nobody is
 using it. If someone is, the poll is skipped (entities keep their last values)
-and retried every RETRY_INTERVAL until the screensaver is back (~1 min after the
-last touch), then the normal scan interval resumes.
+and retried after the screensaver timeout T, then 2T, 4T, ... up to the scan
+interval (backoff.py). T is measured after each successful poll by watching,
+without touching the panel, for the clock to come back after our last tap.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -31,18 +34,15 @@ from .const import (
     DEFAULT_SCREENSHOT_RETENTION,
     SCREENSHOT_DIR,
 )
+from .backoff import ScreensaverBackoff, measure_screensaver_timeout
 from .counters import guard_counters
 from .enums import EnumMatcher
 from .ocr import GlyphOcr
-from .reader import ModalPresentError, PanelInUseError, read_all
+from .reader import ModalPresentError, PanelInUseError, read_all, screensaver_showing
 from .screenshots import OUTCOME_OK, OUTCOME_PANEL_IN_USE, RunRecorder
 from .vnc import BrunnerVncError
 
 _LOGGER = logging.getLogger(__name__)
-
-# How soon to look again when the panel was in use (screensaver not showing).
-RETRY_INTERVAL = timedelta(seconds=60)
-
 
 class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
     """Polls the Brunner touchdisplay over VNC and exposes parsed values."""
@@ -57,6 +57,11 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
         self._enums: EnumMatcher | None = None
         self._scan_interval = timedelta(seconds=interval)
         self._last_scan = None
+        self._entry = entry
+        self._backoff = ScreensaverBackoff(interval)
+        # monotonic time of our last tap, set by a successful poll
+        self._last_touch: float | None = None
+        self._watch_task: asyncio.Task | None = None
         # Optional per-run screenshot folders (off by default).
         self._save_screenshots: bool = entry.options.get(
             CONF_SAVE_SCREENSHOTS, DEFAULT_SAVE_SCREENSHOTS
@@ -72,18 +77,34 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             update_interval=self._scan_interval,
         )
 
+    @property
+    def screensaver_timeout(self) -> float:
+        """Current estimate of the panel's screensaver timeout, in seconds."""
+        return self._backoff.timeout
+
     async def _async_update_data(self) -> dict[str, object]:
+        # Our own taps would end a running timeout measurement early.
+        self._stop_watch()
         try:
             values = await self.hass.async_add_executor_job(self._poll)
         except PanelInUseError:
-            self.update_interval = RETRY_INTERVAL
+            delay = self._backoff.panel_in_use()
+            self.update_interval = timedelta(seconds=delay)
+            _LOGGER.debug(
+                "Brunner: panel in use (%d in a row); next look in %.0f s "
+                "(screensaver timeout %.0f s%s)",
+                self._backoff.busy_streak,
+                delay,
+                self._backoff.timeout,
+                "" if self._backoff.learned else ", default",
+            )
             if self.data is None:
-                # First refresh: nothing to keep yet. UpdateFailed here makes
-                # HA retry the setup, which is what we want.
-                raise UpdateFailed("Brunner panel in use; waiting for its screensaver")
-            _LOGGER.debug("Brunner: panel in use, keeping last values; retrying soon")
+                # Nothing read yet: entities stay unknown until the first poll.
+                return {}
             return self.data
+        self._backoff.poll_succeeded()
         self.update_interval = self._scan_interval
+        self._start_watch()
         now = dt_util.now()
         rejected = guard_counters(values, self.data, self._last_scan, now)
         if rejected:
@@ -114,6 +135,7 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             values = read_all(
                 self._host, self._port, self._ocr, self._enums, on_capture=recorder
             )
+            self._last_touch = time.monotonic()
             outcome = OUTCOME_OK
             return values
         except PanelInUseError:
@@ -136,3 +158,40 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
                     recorder.finish(outcome, values, error)
                 except Exception:  # never let debugging output break a poll
                     _LOGGER.exception("Brunner: saving screenshots failed")
+
+    def _start_watch(self) -> None:
+        """Measure the screensaver timeout from the poll that just ended."""
+        if self._last_touch is None:
+            return
+        self._watch_task = self._entry.async_create_background_task(
+            self.hass,
+            self._watch_screensaver(self._last_touch),
+            "brunner screensaver timeout",
+        )
+
+    def _stop_watch(self) -> None:
+        if self._watch_task is not None and not self._watch_task.done():
+            self._watch_task.cancel()
+        self._watch_task = None
+
+    async def _watch_screensaver(self, last_touch: float) -> None:
+        async def showing() -> bool:
+            return await self.hass.async_add_executor_job(
+                screensaver_showing, self._host, self._port
+            )
+
+        try:
+            seconds = await measure_screensaver_timeout(
+                showing, last_touch, self._backoff.watch_window()
+            )
+        except BrunnerVncError as err:
+            _LOGGER.debug("Brunner: screensaver timeout not measured: %s", err)
+            return
+        if seconds is None:
+            _LOGGER.debug("Brunner: screensaver didn't return; panel probably in use")
+        elif self._backoff.learn(seconds):
+            _LOGGER.debug(
+                "Brunner: screensaver back %.0f s after last tap; timeout now %.0f s",
+                seconds,
+                self._backoff.timeout,
+            )
