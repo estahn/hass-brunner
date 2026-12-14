@@ -1,0 +1,4 @@
+# Dependencies for the offline OCR tests run in CI (kept current by Dependabot).
+pytest==9.2.0
+pillow==13.0.0
+numpy==2.5.5
