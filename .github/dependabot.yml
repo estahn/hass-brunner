@@ -12,3 +12,16 @@ updates:
           - "*"
     commit-message:
       prefix: "ci"
+
+  # Python packages pinned in requirements-test.txt (CI test dependencies)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      python:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "deps"
