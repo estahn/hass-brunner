@@ -23,6 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .backoff import ScreensaverBackoff, measure_screensaver_timeout
 from .const import (
     CONF_HOST,
     CONF_PORT,
@@ -34,7 +35,6 @@ from .const import (
     DEFAULT_SCREENSHOT_RETENTION,
     SCREENSHOT_DIR,
 )
-from .backoff import ScreensaverBackoff, measure_screensaver_timeout
 from .counters import guard_counters
 from .enums import EnumMatcher
 from .ocr import GlyphOcr

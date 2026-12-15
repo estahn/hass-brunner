@@ -1,6 +1,6 @@
 """Setup and retry timing against a real HA core with the display mocked.
 
-Needs pytest-homeassistant-custom-component (not run in CI); run with:
+Needs pytest-homeassistant-custom-component (requirements-test-ha.txt; run in CI):
   pytest tests/test_setup_mocked.py -o asyncio_mode=auto
 """
 

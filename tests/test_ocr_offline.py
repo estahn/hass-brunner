@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 
 import pytest
 
@@ -19,8 +20,6 @@ _ENUMS_PATH = os.path.join(_BRUNNER, "enums.py")
 _GLYPHS = os.path.join(_BRUNNER, "glyphs.npz")
 _LANDMARKS = os.path.join(_BRUNNER, "landmarks.npz")
 _SCREENS = os.path.join(ROOT, "docs", "screens")
-
-import sys
 
 
 def _load(name, path):

@@ -18,10 +18,17 @@ EOS wood stove, BHZ central unit, Solarâ€‘PV) that have a Touchdisplay 2.0/3.0 â
 
 - Offline OCR regression (no hardware, CI): `pytest tests/test_ocr_offline.py`
   reads known values from `docs/screens/` to guard the digit templates.
+- Mocked setup (CI): `pytest tests/test_setup_mocked.py -o asyncio_mode=auto`
+  sets up the integration in a real HA core with the display mocked
+  (install `requirements-test-ha.txt`).
 - Live end-to-end (needs the display): sets up the integration in a real HA
   core and asserts entities populate:
   `BRUNNER_TEST_HOST=<display-ip> pytest tests/test_live_setup.py -o asyncio_mode=auto`
   (install `pytest-homeassistant-custom-component`).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev setup and release steps, and
+[SECURITY.md](SECURITY.md) for reporting vulnerabilities and securing the
+display's VNC port.
 
 ## How it works
 

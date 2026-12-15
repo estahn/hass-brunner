@@ -52,7 +52,7 @@ class BrunnerVnc:
         self.name = ""
 
     # -- lifecycle -----------------------------------------------------------
-    def __enter__(self) -> "BrunnerVnc":
+    def __enter__(self) -> BrunnerVnc:
         self.connect()
         return self
 

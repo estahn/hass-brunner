@@ -32,7 +32,7 @@ class Screen:
     taps: tuple[tuple[int, int], ...]  # from any state, in order
     regions: tuple[Region, ...] = field(default_factory=tuple)
     # Text-enum fields read from the SAME capture as `regions` (no extra nav).
-    enum_regions: tuple["EnumRegion", ...] = field(default_factory=tuple)
+    enum_regions: tuple[EnumRegion, ...] = field(default_factory=tuple)
     # A static label region unique to this screen, used to confirm navigation
     # landed correctly (taps are occasionally dropped). None = no check.
     landmark: tuple[int, int, int, int] | None = None
