@@ -30,5 +30,113 @@
         }
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "bwp_cop": {
+        "name": "Heat pump COP"
+      },
+      "bwp_flow_rate": {
+        "name": "Heat pump flow rate"
+      },
+      "bwp_flow_temp": {
+        "name": "Heat pump flow temperature"
+      },
+      "bwp_return_temp": {
+        "name": "Heat pump return temperature"
+      },
+      "bwp_air_intake_temp": {
+        "name": "Heat pump air intake temperature"
+      },
+      "bwp_heating_power": {
+        "name": "Heat pump heating power"
+      },
+      "bwp_pressure_high": {
+        "name": "Heat pump high pressure"
+      },
+      "bwp_pressure_low": {
+        "name": "Heat pump low pressure"
+      },
+      "outdoor_temp": {
+        "name": "Outdoor temperature"
+      },
+      "solar_pv_power": {
+        "name": "Solar PV power"
+      },
+      "fireplace_power": {
+        "name": "Fireplace power"
+      },
+      "buffer_top_temp": {
+        "name": "Buffer top temperature"
+      },
+      "buffer_middle_temp": {
+        "name": "Buffer middle temperature"
+      },
+      "buffer_bottom_temp": {
+        "name": "Buffer bottom temperature"
+      },
+      "buffer_pressure": {
+        "name": "Buffer pressure"
+      },
+      "hk1_flow_set": {
+        "name": "Heating circuit 1 flow setpoint"
+      },
+      "hk1_flow_actual": {
+        "name": "Heating circuit 1 flow temperature"
+      },
+      "hk1_return_actual": {
+        "name": "Heating circuit 1 return temperature"
+      },
+      "hk1_flow_rate": {
+        "name": "Heating circuit 1 flow rate"
+      },
+      "dhw_set_temp": {
+        "name": "Hot water setpoint"
+      },
+      "combustion_chamber_temp": {
+        "name": "Combustion chamber temperature"
+      },
+      "stove_power": {
+        "name": "Stove power"
+      },
+      "stove_flow_temp": {
+        "name": "Stove flow temperature"
+      },
+      "stove_return_temp": {
+        "name": "Stove return temperature"
+      },
+      "stove_yield_today": {
+        "name": "Stove yield today"
+      },
+      "stove_state": {
+        "name": "Stove state"
+      },
+      "bwp_energy_today": {
+        "name": "Heat pump energy consumption today"
+      },
+      "bwp_energy_total": {
+        "name": "Heat pump energy consumption total"
+      },
+      "bwp_heat_today": {
+        "name": "Heat pump heat produced today"
+      },
+      "bwp_status": {
+        "name": "Heat pump status"
+      },
+      "bwp_mode": {
+        "name": "Heat pump mode"
+      },
+      "bwp_defrost": {
+        "name": "Heat pump defrost"
+      }
+    },
+    "binary_sensor": {
+      "bwp_running": {
+        "name": "Heat pump running"
+      },
+      "stove_pump": {
+        "name": "Stove pump"
+      }
+    }
   }
 }

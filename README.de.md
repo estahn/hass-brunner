@@ -1,0 +1,252 @@
+# Brunner Heizung für Home Assistant
+
+🇬🇧 [English version](https://github.com/estahn/hass-brunner/blob/main/README.md)
+
+[![Release](https://img.shields.io/github/v/release/estahn/hass-brunner?style=flat-square)](https://github.com/estahn/hass-brunner/releases/latest)
+[![HACS](https://img.shields.io/badge/HACS-custom-41BDF5?style=flat-square)](https://hacs.xyz/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![Validate](https://img.shields.io/github/actions/workflow/status/estahn/hass-brunner/validate.yml?branch=main&style=flat-square&label=validate)](https://github.com/estahn/hass-brunner/actions/workflows/validate.yml)
+[![License](https://img.shields.io/github/license/estahn/hass-brunner?style=flat-square)](LICENSE)
+
+Bringen Sie Ihre **BRUNNER**-Heizung in Home Assistant: Wärmepumpe, Kaminofen,
+Pufferspeicher, Heizkreis, Warmwasser und Solarwerte, direkt vom Touchdisplay
+im lokalen Netzwerk gelesen. Ohne Cloud und ohne das kostenpflichtige
+Energiemanager-/Smart-Home-(BSH-)Modbus-Modul.
+
+![Brunner Heizung für Home Assistant](docs/social-preview.png)
+
+## Funktionen
+
+- **34 Entitäten** aus einem Konfigurationseintrag: Temperaturen, Durchflüsse,
+  Leistungen, Drücke, COP, Energiezähler, Status/Betriebsart/Abtauung der
+  Wärmepumpe und Zustand des Kaminofens.
+- **Bereit für das Energie-Dashboard:** der Stromverbrauch der Wärmepumpe als
+  `total_increasing`-kWh-Sensor, geschützt gegen OCR-Ausreißer.
+- **Komplett lokal:** spricht mit dem eingebauten VNC-Server des Displays.
+  Nichts verlässt Ihr Netzwerk, und an der Heizung muss nichts installiert
+  werden.
+- **Rücksichtsvoll gegenüber Personen am Display:** gelesen wird nur, während
+  das Display den Uhr-Bildschirmschoner zeigt. Bedient jemand das Display,
+  wartet die Integration.
+- **Keine zusätzlichen Systempakete:** die Texterkennung nutzt Pillow und numpy,
+  die Home Assistant bereits mitbringt.
+
+## Voraussetzungen
+
+- Eine BRUNNER-Anlage mit **Touchdisplay 2.0/3.0**, das Home Assistant über das
+  Netzwerk erreicht. Siehe [Unterstützte Anlagen](#unterstützte-anlagen).
+- Der VNC-Server des Displays auf Port 5900 (bei den getesteten Anlagen
+  standardmäßig aktiv).
+- Home Assistant 2024.1 oder neuer.
+
+## Unterstützte Anlagen
+
+Die Integration liest Werte an festen Positionen auf dem Display. Sie
+funktioniert daher dort, wo die Bildschirme so aussehen wie bei der Anlage, an
+der sie entwickelt wurde.
+
+| Anlage | Status |
+| --- | --- |
+| Wärmepumpe BWP 13 green, Kachelofen EOS, BHZ, Solar-PV, ein Heizkreis; Touchdisplay auf Deutsch und Englisch | ✅ Täglich getestet |
+| Andere BWP-Modelle, andere Geräte, weitere Heizkreise | ❓ Ungetestet: funktioniert vermutlich teilweise |
+| Andere Display-Firmware oder Sprachen | ❓ Ungetestet |
+
+Werte, die eine Anlage nicht hat oder die auf ihren Bildschirmen an anderer
+Stelle stehen, erscheinen als *unbekannt* oder falsch. **Helfen Sie mit, Ihre
+Anlage zu unterstützen:** Schalten Sie das
+[Speichern von Screenshots](#fehlerbehebung) ein, lassen Sie eine Abfrage
+laufen und
+[eröffnen Sie einen Fehlerbericht](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
+mit den PNG-Dateien und dem, was auf jedem Bildschirm stehen sollte. Berichte
+auf Deutsch sind willkommen.
+
+## Installation
+
+[![Home Assistant öffnen und dieses Repository in HACS anzeigen.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=estahn&repository=hass-brunner&category=integration)
+
+Oder manuell:
+
+1. Öffnen Sie in Home Assistant **Einstellungen → Marketplace** (vor Home
+   Assistant 2026.11 **HACS**), wählen Sie **⋮ → Benutzerdefinierte
+   Repositories** und fügen Sie `https://github.com/estahn/hass-brunner` als Typ
+   *Integration* hinzu.
+2. Installieren Sie **Brunner Heating** und starten Sie Home Assistant neu.
+3. Fügen Sie die Integration hinzu:
+
+   [![Home Assistant öffnen und die Einrichtung von Brunner Heating starten.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=brunner)
+
+   oder gehen Sie zu **Einstellungen → Geräte & Dienste → Integration
+   hinzufügen → Brunner Heating** und geben Sie die IP-Adresse des
+   Touchdisplays ein.
+
+## Konfiguration
+
+Wird bei der Einrichtung festgelegt und lässt sich später unter
+**Einstellungen → Geräte & Dienste → Brunner Heating → Konfigurieren** ändern:
+
+| Option | Standard | |
+| --- | --- | --- |
+| Abfrageintervall | 300 s | Wie oft das Display gelesen wird. Jede Abfrage übernimmt kurz das Display, also lieber langsam (mindestens 30 s). |
+| Screenshots jeder Abfrage speichern | aus | Zur Fehlersuche, siehe [unten](#fehlerbehebung). |
+| Anzahl aufzubewahrender Abfrage-Ordner | 50 | Wie viele gespeicherte Abfragen behalten werden (etwa 4 Stunden beim Standardintervall). |
+
+## Entitäten
+
+Alle Entitäten gehören zu einem Gerät **Brunner Heating**. Die Namen folgen der
+Sprache von Home Assistant. Bei einer Neueinrichtung auf Deutsch entstehen auch
+die Entitäts-IDs aus den deutschen Namen (z. B.
+`sensor.brunner_heating_aussentemperatur`); bereits eingerichtete Entitäten
+behalten ihre IDs. Die Spalte *Bildschirm* zeigt, wo der Wert auf dem
+Touchdisplay steht, damit Sie vergleichen können.
+
+<details>
+<summary><b>Wärmepumpe (BWP)</b>: 11 Sensoren, 1 Binärsensor</summary>
+
+| Entität | Einheit | Bildschirm |
+| --- | --- | --- |
+| Wärmepumpe COP | | BWP → Sensoren |
+| Wärmepumpe Durchfluss | l/min | BWP → Sensoren |
+| Wärmepumpe Vorlauftemperatur | °C | BWP → Sensoren |
+| Wärmepumpe Rücklauftemperatur | °C | BWP → Sensoren |
+| Wärmepumpe Ansauglufttemperatur | °C | BWP → Sensoren |
+| Wärmepumpe Heizleistung | kW | BWP → Sensoren |
+| Wärmepumpe Hochdruck | bar | BWP → Sensoren |
+| Wärmepumpe Niederdruck | bar | BWP → Sensoren |
+| Wärmepumpe Status | Text | BWP → Status |
+| Wärmepumpe Betriebsart | Text | BWP → Status |
+| Wärmepumpe Abtauung | Text | BWP → Status |
+| Wärmepumpe läuft | an/aus | abgeleitet aus Durchfluss und Heizleistung |
+
+</details>
+
+<details>
+<summary><b>Energie</b>: 3 Sensoren</summary>
+
+| Entität | Einheit | Bildschirm |
+| --- | --- | --- |
+| Wärmepumpe Stromverbrauch heute | kWh | Heizung → BWP → Wärmeerträge → ▼ |
+| Wärmepumpe Stromverbrauch gesamt | kWh | Heizung → BWP → Wärmeerträge → ▼ |
+| Wärmepumpe Wärmeertrag heute | kWh | Heizung → BWP → Wärmeerträge |
+
+</details>
+
+<details>
+<summary><b>Anlagenübersicht und Puffer</b>: 7 Sensoren</summary>
+
+| Entität | Einheit | Bildschirm |
+| --- | --- | --- |
+| Außentemperatur | °C | Heizung → Home |
+| PV-Leistung | kW | Heizung → Home |
+| Kaminleistung | kW | Heizung → Home |
+| Puffertemperatur oben | °C | Heizung → Home |
+| Puffertemperatur Mitte | °C | Heizung → Home |
+| Puffertemperatur unten | °C | Heizung → Home |
+| Pufferdruck | bar | Heizung → Home |
+
+</details>
+
+<details>
+<summary><b>Heizkreis 1 und Warmwasser</b>: 5 Sensoren</summary>
+
+| Entität | Einheit | Bildschirm |
+| --- | --- | --- |
+| Heizkreis 1 Vorlauf-Soll | °C | Heizung → Heizung → HK 1 |
+| Heizkreis 1 Vorlauftemperatur | °C | Heizung → Heizung → HK 1 |
+| Heizkreis 1 Rücklauftemperatur | °C | Heizung → Heizung → HK 1 |
+| Heizkreis 1 Durchfluss | l/min | Heizung → Heizung → HK 1 |
+| Warmwasser-Soll | °C | Heizung → Wasser |
+
+</details>
+
+<details>
+<summary><b>Kachelofen (EOS)</b>: 6 Sensoren, 1 Binärsensor</summary>
+
+| Entität | Einheit | Bildschirm |
+| --- | --- | --- |
+| Brennraumtemperatur | °C | EOS → Kachelofen |
+| Ofenleistung | kW | EOS → Kachelofen |
+| Ofenertrag heute | kWh | EOS → Kachelofen |
+| Ofenzustand | Text | EOS → Kachelofen |
+| Ofen Vorlauftemperatur | °C | Heizung → Kamin |
+| Ofen Rücklauftemperatur | °C | Heizung → Kamin |
+| Ofenpumpe | an/aus | abgeleitet aus der Ofenleistung |
+
+</details>
+
+Text-Sensoren (Status, Betriebsart, Abtauung, Ofenzustand) erkennen nur Zustände,
+die bisher erfasst wurden; andere erscheinen als *unbekannt*, bis sie ergänzt
+werden. [docs/sensor-map.md](docs/sensor-map.md) listet alle erfassten
+Bildschirme und Werte (auf Englisch).
+
+## Energie-Dashboard
+
+Fügen Sie **Wärmepumpe Stromverbrauch heute** unter **Einstellungen →
+Energie → Einzelne Geräte** hinzu. Der Sensor hat eine Auflösung von 0,1 kWh
+und wird um Mitternacht zurückgesetzt. Der Gesamtzähler zählt nur ganze kWh,
+und mit **Wärmepumpe Wärmeertrag heute** erhalten Sie eine echte
+Tages-Leistungszahl (Wärmeertrag ÷ Stromverbrauch).
+
+Ein einziger OCR-Lesefehler könnte sonst eine dauerhafte Spitze in der Statistik
+hinterlassen. Deshalb werden Werte verworfen, die kein echter Zähler liefern
+kann (ein Rückgang außer dem Zurücksetzen um Mitternacht oder ein Anstieg
+schneller als 30 kW), und der vorherige Wert bleibt erhalten.
+
+## Funktionsweise
+
+Das Touchdisplay betreibt einen VNC-Server im lokalen Netzwerk. Die App und die
+Cloud von BRUNNER (`mybrunner.de`) sind Bildschirmfreigaben über genau dieses
+VNC: Dahinter gibt es keine Daten-API, und ohne das Energiemanager-Modul auch
+kein Modbus. Diese Integration liest den Bildschirm daher so, wie Sie es tun
+würden:
+
+1. Verbindung zum Display über VNC (ein kleiner, reiner Python-Client),
+2. Antippen bis zum jeweiligen Bildschirm,
+3. Bildschirm erfassen und die Zahlen an bekannten Positionen mit einer
+   mitgelieferten Ziffernerkennung lesen,
+4. als Home-Assistant-Entitäten veröffentlichen.
+
+> [!NOTE]
+> Das Lesen der Bildschirme übernimmt das Display für einige Sekunden. Das
+> passiert nur, während das Display den Uhr-Bildschirmschoner zeigt. Bedient
+> jemand das Display, wartet die Integration, bis der Bildschirmschoner wieder
+> erscheint (sie lernt, wie lange das Display bis dahin braucht). Die Entitäten
+> behalten in der Zwischenzeit ihre letzten Werte.
+
+## Fehlerbehebung
+
+**Ein Wert ist falsch oder fehlt.** Schalten Sie in den Optionen **Screenshots
+jeder Abfrage speichern** ein. Jede Abfrage schreibt dann einen Ordner nach
+`/config/brunner_screenshots/<entry id>/<timestamp>/` mit jedem erfassten Bild
+als nummerierte PNG-Datei und einer `run.json` mit dem Ergebnis und den
+gelesenen Werten. Abfragen, die übersprungen wurden, weil jemand das Display
+bedient hat, werden nicht gespeichert. Bitte
+[eröffnen Sie einen Fehlerbericht](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
+mit der PNG-Datei des betroffenen Bildschirms und schalten Sie die Option danach
+wieder aus.
+
+**Sensoren zeigen nach einem Neustart *unbekannt*.** Die erste Abfrage wartet,
+bis niemand das Display bedient. Die Werte erscheinen nach der ersten
+erfolgreichen Abfrage.
+
+## Sicherheit
+
+> [!WARNING]
+> Der VNC-Server des Touchdisplays hat **kein Passwort**. So wird das Display
+> ausgeliefert, das fügt nicht diese Integration hinzu: Wer Port 5900
+> erreichen kann, kann Ihre Heizung sehen und bedienen. Betreiben Sie das
+> Display in einem vertrauenswürdigen Netzwerk und geben Sie diesen Port nie
+> ins Internet frei. Mehr dazu, und wie Sie eine Schwachstelle melden, steht in
+> [SECURITY.md](SECURITY.md) (auf Englisch).
+
+## Entwicklung
+
+Tests, Details zur Texterkennung und den Aufbau des Repositorys finden Sie in
+der [englischen README](https://github.com/estahn/hass-brunner/blob/main/README.md#development)
+und in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Haftungsausschluss
+
+Inoffiziell und nicht mit der Ulrich Brunner GmbH verbunden. Die Integration
+liest nur Werte und ändert keine Einstellungen; die Nutzung erfolgt auf eigene
+Gefahr. „BRUNNER“, „myBRUNNER“, „BWP“, „EOS“ und „BHZ“ sind Marken ihres
+Inhabers.
