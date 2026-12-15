@@ -1,0 +1,142 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Brunner Heizung",
+        "description": "Verbindung zum VNC-Server des Brunner-Touchdisplays im lokalen Netzwerk herstellen.",
+        "data": {
+          "host": "Host (IP-Adresse des Touchdisplays)",
+          "port": "Port",
+          "scan_interval": "Abfrageintervall (Sekunden)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Der VNC-Server des Touchdisplays ist unter dieser Adresse nicht erreichbar."
+    },
+    "abort": {
+      "already_configured": "Dieses Touchdisplay ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Brunner Heizung – Optionen",
+        "description": "Mit „Screenshots speichern“ wird jedes Bild einer Abfrage in einen eigenen Ordner unter /config/brunner_screenshots/ geschrieben, zusammen mit einer run.json mit den gelesenen Werten. Hilfreich, um Lesefehler zu prüfen; sonst ausgeschaltet lassen.",
+        "data": {
+          "scan_interval": "Abfrageintervall (Sekunden)",
+          "save_screenshots": "Screenshots jeder Abfrage speichern",
+          "screenshot_retention": "Anzahl aufzubewahrender Abfrage-Ordner"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "bwp_cop": {
+        "name": "Wärmepumpe COP"
+      },
+      "bwp_flow_rate": {
+        "name": "Wärmepumpe Durchfluss"
+      },
+      "bwp_flow_temp": {
+        "name": "Wärmepumpe Vorlauftemperatur"
+      },
+      "bwp_return_temp": {
+        "name": "Wärmepumpe Rücklauftemperatur"
+      },
+      "bwp_air_intake_temp": {
+        "name": "Wärmepumpe Ansauglufttemperatur"
+      },
+      "bwp_heating_power": {
+        "name": "Wärmepumpe Heizleistung"
+      },
+      "bwp_pressure_high": {
+        "name": "Wärmepumpe Hochdruck"
+      },
+      "bwp_pressure_low": {
+        "name": "Wärmepumpe Niederdruck"
+      },
+      "outdoor_temp": {
+        "name": "Außentemperatur"
+      },
+      "solar_pv_power": {
+        "name": "PV-Leistung"
+      },
+      "fireplace_power": {
+        "name": "Kaminleistung"
+      },
+      "buffer_top_temp": {
+        "name": "Puffertemperatur oben"
+      },
+      "buffer_middle_temp": {
+        "name": "Puffertemperatur Mitte"
+      },
+      "buffer_bottom_temp": {
+        "name": "Puffertemperatur unten"
+      },
+      "buffer_pressure": {
+        "name": "Pufferdruck"
+      },
+      "hk1_flow_set": {
+        "name": "Heizkreis 1 Vorlauf-Soll"
+      },
+      "hk1_flow_actual": {
+        "name": "Heizkreis 1 Vorlauftemperatur"
+      },
+      "hk1_return_actual": {
+        "name": "Heizkreis 1 Rücklauftemperatur"
+      },
+      "hk1_flow_rate": {
+        "name": "Heizkreis 1 Durchfluss"
+      },
+      "dhw_set_temp": {
+        "name": "Warmwasser-Soll"
+      },
+      "combustion_chamber_temp": {
+        "name": "Brennraumtemperatur"
+      },
+      "stove_power": {
+        "name": "Ofenleistung"
+      },
+      "stove_flow_temp": {
+        "name": "Ofen Vorlauftemperatur"
+      },
+      "stove_return_temp": {
+        "name": "Ofen Rücklauftemperatur"
+      },
+      "stove_yield_today": {
+        "name": "Ofenertrag heute"
+      },
+      "stove_state": {
+        "name": "Ofenzustand"
+      },
+      "bwp_energy_today": {
+        "name": "Wärmepumpe Stromverbrauch heute"
+      },
+      "bwp_energy_total": {
+        "name": "Wärmepumpe Stromverbrauch gesamt"
+      },
+      "bwp_heat_today": {
+        "name": "Wärmepumpe Wärmeertrag heute"
+      },
+      "bwp_status": {
+        "name": "Wärmepumpe Status"
+      },
+      "bwp_mode": {
+        "name": "Wärmepumpe Betriebsart"
+      },
+      "bwp_defrost": {
+        "name": "Wärmepumpe Abtauung"
+      }
+    },
+    "binary_sensor": {
+      "bwp_running": {
+        "name": "Wärmepumpe läuft"
+      },
+      "stove_pump": {
+        "name": "Ofenpumpe"
+      }
+    }
+  }
+}

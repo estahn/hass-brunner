@@ -38,46 +38,46 @@ class BrunnerSensorDescription(SensorEntityDescription):
     value_key: str
 
 
-def _t(key: str, name: str) -> BrunnerSensorDescription:
+def _t(key: str) -> BrunnerSensorDescription:
     return BrunnerSensorDescription(
         key=key,
         value_key=key,
-        name=name,
+        translation_key=key,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
     )
 
 
-def _flow(key: str, name: str) -> BrunnerSensorDescription:
+def _flow(key: str) -> BrunnerSensorDescription:
     return BrunnerSensorDescription(
-        key=key, value_key=key, name=name,
+        key=key, value_key=key, translation_key=key,
         native_unit_of_measurement=UnitOfVolumeFlowRate.LITERS_PER_MINUTE,
         state_class=SensorStateClass.MEASUREMENT,
     )
 
 
-def _power(key: str, name: str) -> BrunnerSensorDescription:
+def _power(key: str) -> BrunnerSensorDescription:
     return BrunnerSensorDescription(
-        key=key, value_key=key, name=name,
+        key=key, value_key=key, translation_key=key,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
     )
 
 
-def _energy(key: str, name: str) -> BrunnerSensorDescription:
+def _energy(key: str) -> BrunnerSensorDescription:
     return BrunnerSensorDescription(
-        key=key, value_key=key, name=name,
+        key=key, value_key=key, translation_key=key,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
     )
 
 
-def _pressure(key: str, name: str) -> BrunnerSensorDescription:
+def _pressure(key: str) -> BrunnerSensorDescription:
     return BrunnerSensorDescription(
-        key=key, value_key=key, name=name,
+        key=key, value_key=key, translation_key=key,
         native_unit_of_measurement=UnitOfPressure.BAR,
         device_class=SensorDeviceClass.PRESSURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -88,61 +88,61 @@ def _pressure(key: str, name: str) -> BrunnerSensorDescription:
 SENSORS: tuple[BrunnerSensorDescription, ...] = (
     # Heat pump (BWP Sensors screen)
     BrunnerSensorDescription(
-        key="bwp_cop", value_key="bwp_cop", name="Heat pump COP",
+        key="bwp_cop", value_key="bwp_cop", translation_key="bwp_cop",
         state_class=SensorStateClass.MEASUREMENT,
     ),
-    _flow("bwp_flow_rate", "Heat pump flow rate"),
-    _t("bwp_flow_temp", "Heat pump flow temperature"),
-    _t("bwp_return_temp", "Heat pump return temperature"),
-    _t("bwp_air_intake_temp", "Heat pump air intake temperature"),
-    _power("bwp_heating_power", "Heat pump heating power"),
-    _pressure("bwp_pressure_high", "Heat pump high pressure"),
-    _pressure("bwp_pressure_low", "Heat pump low pressure"),
+    _flow("bwp_flow_rate"),
+    _t("bwp_flow_temp"),
+    _t("bwp_return_temp"),
+    _t("bwp_air_intake_temp"),
+    _power("bwp_heating_power"),
+    _pressure("bwp_pressure_high"),
+    _pressure("bwp_pressure_low"),
     # System overview
-    _t("outdoor_temp", "Outdoor temperature"),
-    _power("solar_pv_power", "Solar PV power"),
-    _power("fireplace_power", "Fireplace power"),
-    _t("buffer_top_temp", "Buffer top temperature"),
-    _t("buffer_middle_temp", "Buffer middle temperature"),
-    _t("buffer_bottom_temp", "Buffer bottom temperature"),
-    _pressure("buffer_pressure", "Buffer pressure"),
+    _t("outdoor_temp"),
+    _power("solar_pv_power"),
+    _power("fireplace_power"),
+    _t("buffer_top_temp"),
+    _t("buffer_middle_temp"),
+    _t("buffer_bottom_temp"),
+    _pressure("buffer_pressure"),
     # Heating circuit 1
-    _t("hk1_flow_set", "Heating circuit 1 flow setpoint"),
-    _t("hk1_flow_actual", "Heating circuit 1 flow temperature"),
-    _t("hk1_return_actual", "Heating circuit 1 return temperature"),
-    _flow("hk1_flow_rate", "Heating circuit 1 flow rate"),
+    _t("hk1_flow_set"),
+    _t("hk1_flow_actual"),
+    _t("hk1_return_actual"),
+    _flow("hk1_flow_rate"),
     # Hot water
-    _t("dhw_set_temp", "Hot water setpoint"),
+    _t("dhw_set_temp"),
     # Wood stove (EOS)
-    _t("combustion_chamber_temp", "Combustion chamber temperature"),
-    _power("stove_power", "Stove power"),
-    _t("stove_flow_temp", "Stove flow temperature"),
-    _t("stove_return_temp", "Stove return temperature"),
+    _t("combustion_chamber_temp"),
+    _power("stove_power"),
+    _t("stove_flow_temp"),
+    _t("stove_return_temp"),
     BrunnerSensorDescription(
-        key="stove_yield_today", value_key="stove_yield_today", name="Stove yield today",
+        key="stove_yield_today", value_key="stove_yield_today", translation_key="stove_yield_today",
         native_unit_of_measurement="kWh",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
     BrunnerSensorDescription(
-        key="stove_state", value_key="stove_state", name="Stove state",
+        key="stove_state", value_key="stove_state", translation_key="stove_state",
     ),
     # Heat pump energy (Heizung -> BWP -> Waermeertraege / BWP Verbrauch).
     # Electrical consumption is the Energy-dashboard source ("Individual
     # devices"); "today" has 0.1 kWh resolution and resets at midnight, which
     # total_increasing handles. The lifetime total is whole kWh only.
-    _energy("bwp_energy_today", "Heat pump energy consumption today"),
-    _energy("bwp_energy_total", "Heat pump energy consumption total"),
-    _energy("bwp_heat_today", "Heat pump heat produced today"),
+    _energy("bwp_energy_today"),
+    _energy("bwp_energy_total"),
+    _energy("bwp_heat_today"),
     # Text enums (whole-region template match; None when state not yet seeded)
     BrunnerSensorDescription(
-        key="bwp_status", value_key="bwp_status", name="Heat pump status",
+        key="bwp_status", value_key="bwp_status", translation_key="bwp_status",
     ),
     BrunnerSensorDescription(
-        key="bwp_mode", value_key="bwp_mode", name="Heat pump mode",
+        key="bwp_mode", value_key="bwp_mode", translation_key="bwp_mode",
     ),
     BrunnerSensorDescription(
-        key="bwp_defrost", value_key="bwp_defrost", name="Heat pump defrost",
+        key="bwp_defrost", value_key="bwp_defrost", translation_key="bwp_defrost",
     ),
 )
 

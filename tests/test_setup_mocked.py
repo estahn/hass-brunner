@@ -97,3 +97,60 @@ async def test_successful_poll_learns_timeout(
         assert coordinator._backoff.learned
         assert 0.02 <= coordinator.screensaver_timeout < 5
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def _setup_with_language(hass: HomeAssistant, language: str) -> None:
+    hass.config.language = language
+    entry = _entry(hass)
+    with (
+        patch("custom_components.brunner.screensaver_showing", return_value=False),
+        patch(
+            "custom_components.brunner.coordinator.read_all",
+            side_effect=PanelInUseError("busy"),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.parametrize(
+    ("language", "sensor_id", "sensor_name", "binary_id", "binary_name"),
+    [
+        (
+            "en",
+            "sensor.brunner_heating_outdoor_temperature",
+            "Brunner Heating Outdoor temperature",
+            "binary_sensor.brunner_heating_heat_pump_running",
+            "Brunner Heating Heat pump running",
+        ),
+        (
+            "de",
+            "sensor.brunner_heating_aussentemperatur",
+            "Brunner Heating Außentemperatur",
+            "binary_sensor.brunner_heating_warmepumpe_lauft",
+            "Brunner Heating Wärmepumpe läuft",
+        ),
+    ],
+)
+async def test_entity_names_follow_language(
+    hass: HomeAssistant,
+    enable_custom_integrations,
+    language: str,
+    sensor_id: str,
+    sensor_name: str,
+    binary_id: str,
+    binary_name: str,
+) -> None:
+    # New entities take their name, and their entity ID, from the language
+    # Home Assistant is set to; already registered entities keep their IDs.
+    await _setup_with_language(hass, language)
+    outdoor = hass.states.get(sensor_id)
+    running = hass.states.get(binary_id)
+    assert outdoor is not None and running is not None
+    assert outdoor.attributes["friendly_name"] == sensor_name
+    assert running.attributes["friendly_name"] == binary_name
+    named = [
+        s for s in hass.states.async_all(("sensor", "binary_sensor"))
+        if s.entity_id.startswith(("sensor.brunner_heating_", "binary_sensor.brunner_heating_"))
+    ]
+    assert len(named) == 34

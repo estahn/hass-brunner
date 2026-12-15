@@ -1,5 +1,7 @@
 # Brunner Heating for Home Assistant
 
+🇩🇪 [Deutsche Anleitung](https://github.com/estahn/hass-brunner/blob/main/README.de.md)
+
 [![Release](https://img.shields.io/github/v/release/estahn/hass-brunner?style=flat-square)](https://github.com/estahn/hass-brunner/releases/latest)
 [![HACS](https://img.shields.io/badge/HACS-custom-41BDF5?style=flat-square)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
@@ -81,8 +83,10 @@ Brunner Heating → Configure**:
 
 ## Entities
 
-All entities belong to one **Brunner Heating** device. The *Screen* column shows
-where the value is on the Touchdisplay, so you can compare.
+All entities belong to one **Brunner Heating** device. Names follow Home
+Assistant's language (English and German so far); entities you already have
+keep their IDs. The *Screen* column shows where the value is on the
+Touchdisplay, so you can compare.
 
 <details>
 <summary><b>Heat pump (BWP)</b>: 11 sensors, 1 binary sensor</summary>

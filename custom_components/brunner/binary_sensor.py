@@ -33,7 +33,7 @@ class BrunnerRunningSensor(CoordinatorEntity[BrunnerCoordinator], BinarySensorEn
     """Whether the heat pump is actively running (derived from flow/heat)."""
 
     _attr_has_entity_name = True
-    _attr_name = "Heat pump running"
+    _attr_translation_key = "bwp_running"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 
     def __init__(self, coordinator: BrunnerCoordinator, entry_id: str) -> None:
@@ -55,7 +55,7 @@ class BrunnerStovePumpSensor(
     """Whether the wood stove's charging pump is running (stove power > 0)."""
 
     _attr_has_entity_name = True
-    _attr_name = "Stove pump"
+    _attr_translation_key = "stove_pump"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 
     def __init__(self, coordinator: BrunnerCoordinator, entry_id: str) -> None:
