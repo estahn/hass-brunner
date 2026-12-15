@@ -1,0 +1,51 @@
+name: Bug report
+description: A wrong value, a missing sensor, or a setup or polling problem.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! For a **wrong or missing value**, a screenshot of
+        what the integration saw makes the fix much faster: turn on *Save
+        screenshots of every poll* under *Settings → Devices & services →
+        Brunner Heating → Configure*, wait for one poll, and attach the PNG of
+        the affected screen from `/config/brunner_screenshots/`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: For a wrong value, give the sensor, what Home Assistant shows and what the display shows.
+      placeholder: "sensor.brunner_heating_outdoor_temperature shows 3 °C, the display shows 9 °C."
+    validations:
+      required: true
+  - type: input
+    id: integration-version
+    attributes:
+      label: Integration version
+      placeholder: v0.1.7
+    validations:
+      required: true
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.1"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: BRUNNER system and display
+      description: Which units you have (BWP, EOS, BHZ, Solar-PV) and the touchdisplay version, if you know it.
+      placeholder: BWP 13 green, EOS, Touchdisplay 3.0
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Saved screenshots
+      description: Drag the PNG(s) here. Check them for anything you don't want public first.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: Lines mentioning `custom_components.brunner` from *Settings → System → Logs*.
+      render: text

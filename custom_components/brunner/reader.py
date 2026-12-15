@@ -7,8 +7,7 @@ live display (see scripts/poll_once.py).
 from __future__ import annotations
 
 import logging
-import time
-from typing import Callable
+from collections.abc import Callable
 
 from PIL import Image
 

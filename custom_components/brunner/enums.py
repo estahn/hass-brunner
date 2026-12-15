@@ -55,7 +55,7 @@ class EnumMatcher:
             self._by_field.setdefault(field, []).append((label, tpl))
 
     @classmethod
-    def load(cls, path: str | None = None) -> "EnumMatcher":
+    def load(cls, path: str | None = None) -> EnumMatcher:
         if path is None:
             path = os.path.join(os.path.dirname(__file__), "enum_templates.npz")
         if not os.path.exists(path):

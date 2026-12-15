@@ -55,7 +55,7 @@ class GlyphOcr:
         )
 
     @classmethod
-    def load(cls, path: str | None = None) -> "GlyphOcr":
+    def load(cls, path: str | None = None) -> GlyphOcr:
         if path is None:
             path = os.path.join(os.path.dirname(__file__), "glyphs.npz")
         data = np.load(path)
@@ -91,7 +91,6 @@ class GlyphOcr:
         glyphs = _segment(binary)
         if not glyphs:
             return ""
-        line_h = binary.shape[0]
         # Reference glyph height = tallest glyph (the digits); decimals/minus are
         # judged small relative to it, independent of box padding or font size.
         ref_h = max(g.bitmap.shape[0] for g in glyphs)

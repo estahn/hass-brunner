@@ -1,0 +1,37 @@
+name: Release
+
+# Push a vX.Y.Z tag on main to publish a release. The tag must match the
+# version in manifest.json, and docs/releases/vX.Y.Z.md becomes the notes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check tag, manifest version and release notes agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version custom_components/brunner/manifest.json)
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::Tag ${TAG} does not match manifest.json version ${version}"
+            exit 1
+          fi
+          if [ ! -s "docs/releases/${TAG}.md" ]; then
+            echo "::error::Missing release notes docs/releases/${TAG}.md"
+            exit 1
+          fi
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "${TAG}" --verify-tag --title "${TAG}" --notes-file "docs/releases/${TAG}.md" --latest

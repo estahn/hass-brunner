@@ -1,0 +1,15 @@
+name: Feature request
+description: A new sensor, screen or option.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: For a new value, say which screen of the display shows it (a photo or screenshot helps).
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would you use it for?
