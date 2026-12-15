@@ -1,143 +1,259 @@
 # Brunner Heating for Home Assistant
 
-Local Home Assistant integration for **BRUNNER** heating systems (BWP heat pump,
-EOS wood stove, BHZ central unit, Solar‑PV) that have a Touchdisplay 2.0/3.0 —
-**without** the paid BRUNNER Energiemanager / Smart Home (BSH) Modbus board.
+[![Release](https://img.shields.io/github/v/release/estahn/hass-brunner?style=flat-square)](https://github.com/estahn/hass-brunner/releases/latest)
+[![HACS](https://img.shields.io/badge/HACS-custom-41BDF5?style=flat-square)](https://hacs.xyz/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![Validate](https://img.shields.io/github/actions/workflow/status/estahn/hass-brunner/validate.yml?branch=main&style=flat-square&label=validate)](https://github.com/estahn/hass-brunner/actions/workflows/validate.yml)
+[![License](https://img.shields.io/github/license/estahn/hass-brunner?style=flat-square)](LICENSE)
 
-> Status: **working, pre-release.** Verified end-to-end inside a real Home
-> Assistant core (via `pytest-homeassistant-custom-component`) against a live
-> BWP 13 green: the config entry sets up and all 24 entities populate with real
-> values — 20 numeric (heat-pump flow/return/COP/power/pressures, buffer temps,
-> heating-circuit flow/return/rate, solar & fireplace power, hot-water setpoint),
-> 3 text enums (status/mode/defrost) and a derived "running" binary. Navigation
-> is landmark-checked (a dropped tap is caught and retried). Still to do before a
-> tagged release: more enum states, the variable-layout EOS stove screen, and
-> occasional last-decimal misreads on the smallest fonts.
+Bring your **BRUNNER** heating system into Home Assistant: heat pump, wood
+stove, buffer tank, heating circuit, hot water and solar values, read straight
+from the Touchdisplay on your local network. No cloud, and no paid
+Energiemanager / Smart Home (BSH) Modbus board.
 
-## Testing
+![Brunner Heating for Home Assistant](docs/social-preview.png)
 
-- Offline OCR regression (no hardware, CI): `pytest tests/test_ocr_offline.py`
-  reads known values from `docs/screens/` to guard the digit templates.
-- Mocked setup (CI): `pytest tests/test_setup_mocked.py -o asyncio_mode=auto`
-  sets up the integration in a real HA core with the display mocked
-  (install `requirements-test-ha.txt`).
-- Live end-to-end (needs the display): sets up the integration in a real HA
-  core and asserts entities populate:
-  `BRUNNER_TEST_HOST=<display-ip> pytest tests/test_live_setup.py -o asyncio_mode=auto`
-  (install `pytest-homeassistant-custom-component`).
+## Features
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev setup and release steps, and
-[SECURITY.md](SECURITY.md) for reporting vulnerabilities and securing the
-display's VNC port.
-
-## How it works
-
-The BRUNNER touchdisplay runs an unauthenticated **VNC (RFB 3.8)** server on the
-local network (observed on a BWP 13 green: `x11vnc`, 640×480, security type
-"None"). BRUNNER's own cloud (`mybrunner.de`) and app are just Apache Guacamole
-screen‑sharing on top of this same VNC — there is no data API behind them, and
-no Modbus unless you buy the Energiemanager board.
-
-Since VNC exposes only pixels, this integration:
-
-1. connects to the display over VNC (pure‑Python client, no extra wheels — see
-   [`custom_components/brunner/vnc.py`](custom_components/brunner/vnc.py)),
-2. navigates to each screen by sending taps,
-3. captures the framebuffer and OCRs fixed regions into values,
-4. publishes them as Home Assistant sensors.
-
-Each poll briefly takes over the local display (as a cloud session does), so it
-only runs while the panel shows its **clock screensaver**, i.e. nobody is using
-it. If someone is, the poll is skipped (sensors keep their last values) and
-retried every minute until the screensaver is back (~1 min after the last
-touch). The default interval is deliberately slow (5 min).
-
-### Saving screenshots (debugging)
-
-To see exactly what the integration saw, turn on **Save screenshots of every
-poll** under *Settings → Devices & services → Brunner Heating → Configure*.
-Each poll then writes its own folder,
-`/config/brunner_screenshots/<entry id>/YYYYmmdd-HHMMSS/`, containing every
-captured frame as a numbered PNG (screensaver check, dialog checks, each screen
-and any navigation retry, in capture order) and a `run.json` with the outcome
-and the raw values read. Only the newest *N* folders are kept (default 50, set
-in the same dialog). Polls skipped because someone was using the panel are not
-saved. Leave it off in normal use.
-
-## Energy dashboard
-
-The heat pump's electrical consumption is read from *Heizung → BWP →
-Wärmeerträge → ▼ (BWP Verbrauch)*:
-
-- `sensor.brunner_heating_heat_pump_energy_consumption_today` — kWh, 0.1 kWh
-  resolution, resets at midnight. **Use this one** under *Settings → Energy →
-  Individual devices*.
-- `sensor.brunner_heating_heat_pump_energy_consumption_total` — lifetime kWh
-  (whole kWh only).
-- `sensor.brunner_heating_heat_pump_heat_produced_today` — thermal kWh, for a
-  real daily COP (heat produced ÷ consumption).
-
-All are `total_increasing`. Because one OCR misread would otherwise put a
-permanent spike in the statistics, readings a real meter can't produce (a drop
-other than the midnight reset, or a rise faster than 30 kW) are rejected and
-the previous value kept ([`counters.py`](custom_components/brunner/counters.py)).
-
-## OCR approach
-
-Values are a fixed GUI font at fixed positions, so OCR is a bundled **digit
-template matcher** ([`ocr.py`](custom_components/brunner/ocr.py)) needing only
-Pillow (a Home Assistant core dependency) and numpy (declared in the manifest;
-within HA's own version constraints) — so no Tesseract binary at runtime. A
-region is cropped, thresholded (polarity per region,
-since buffer temps are white-on-colour), segmented into glyphs, and each glyph
-height-normalised and matched against bundled templates
-([`glyphs.npz`](custom_components/brunner/glyphs.npz)); the first whitespace-
-delimited number token is kept, so units never need OCR. Templates are built by
-[`scripts/train_glyphs.py`](scripts/train_glyphs.py), which uses Tesseract *only
-at training time* to label glyphs harvested from captures.
-
-Validate or re-measure against your own display with
-[`scripts/poll_once.py`](scripts/poll_once.py) (`python scripts/poll_once.py
-<host> --dump`).
+- **34 entities** from one config entry: temperatures, flow rates, power,
+  pressures, COP, energy counters, heat pump status/mode/defrost and stove state.
+- **Energy dashboard ready:** the heat pump's electrical consumption as a
+  `total_increasing` kWh sensor, protected against OCR spikes.
+- **Fully local:** talks to the display's built-in VNC server. Nothing leaves
+  your network, and nothing extra needs to be installed on the heating system.
+- **Polite to people at the panel:** it only reads while the display shows its
+  clock screensaver, and waits if someone is using it.
+- **No extra system packages:** the OCR runs on Pillow and numpy, which Home
+  Assistant already ships.
 
 ## Requirements
 
-- The display must be reachable over the network with VNC enabled (default on
-  the systems tested).
-- Runtime: Pillow (Home Assistant core dependency) + numpy (declared in the
-  manifest; HA installs it within its own constraints). Tesseract is a
-  dev-only dependency for retraining templates.
+- A BRUNNER system with a **Touchdisplay 2.0/3.0** that Home Assistant can reach
+  over the network. Tested on a BWP 13 green with EOS wood stove and BHZ.
+- The display's VNC server on port 5900 (enabled by default on the systems
+  tested).
+- Home Assistant 2024.1 or newer.
 
-## Security note
+## Installation
 
-The touchdisplay's VNC is **open and password‑free** — anyone on your LAN or
-guest Wi‑Fi can view *and operate* your heating. Consider firewalling the port
-to trusted hosts. Note BRUNNER's own remote access may rely on it, so test
-before locking it down.
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=estahn&repository=hass-brunner&category=integration)
 
-## Installation (HACS, once released)
+Or manually:
 
-1. HACS → Integrations → ⋮ → Custom repositories → add this repo as type
-   *Integration*.
-2. Install **Brunner Heating**, restart Home Assistant.
-3. Settings → Devices & Services → Add Integration → **Brunner Heating**, enter
-   the touchdisplay IP.
+1. In Home Assistant, open **Settings → Marketplace** (called **HACS** before
+   Home Assistant 2026.11), choose **⋮ → Custom repositories**, and add
+   `https://github.com/estahn/hass-brunner` as type *Integration*.
+2. Install **Brunner Heating** and restart Home Assistant.
+3. Add the integration:
 
-## Repository layout
+   [![Open your Home Assistant instance and start setting up Brunner Heating.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=brunner)
+
+   or go to **Settings → Devices & services → Add integration → Brunner
+   Heating**, and enter the Touchdisplay's IP address.
+
+## Configuration
+
+Set during setup, and changeable later under **Settings → Devices & services →
+Brunner Heating → Configure**:
+
+| Option | Default | |
+| --- | --- | --- |
+| Poll interval | 300 s | How often to read the display. Each read briefly takes over the panel, so keep it slow (minimum 30 s). |
+| Save screenshots of every poll | off | For troubleshooting, see [below](#troubleshooting). |
+| Number of poll folders to keep | 50 | How many saved polls to keep (about 4 hours at the default interval). |
+
+## Entities
+
+All entities belong to one **Brunner Heating** device. The *Screen* column shows
+where the value is on the Touchdisplay, so you can compare.
+
+<details>
+<summary><b>Heat pump (BWP)</b>: 11 sensors, 1 binary sensor</summary>
+
+| Entity | Unit | Screen |
+| --- | --- | --- |
+| Heat pump COP | | BWP → Sensors |
+| Heat pump flow rate | l/min | BWP → Sensors |
+| Heat pump flow temperature | °C | BWP → Sensors |
+| Heat pump return temperature | °C | BWP → Sensors |
+| Heat pump air intake temperature | °C | BWP → Sensors |
+| Heat pump heating power | kW | BWP → Sensors |
+| Heat pump high pressure | bar | BWP → Sensors |
+| Heat pump low pressure | bar | BWP → Sensors |
+| Heat pump status | text | BWP → Status |
+| Heat pump mode | text | BWP → Status |
+| Heat pump defrost | text | BWP → Status |
+| Heat pump running | on/off | derived from flow and heating power |
+
+</details>
+
+<details>
+<summary><b>Energy</b>: 3 sensors</summary>
+
+| Entity | Unit | Screen |
+| --- | --- | --- |
+| Heat pump energy consumption today | kWh | Heizung → BWP → Wärmeerträge → ▼ |
+| Heat pump energy consumption total | kWh | Heizung → BWP → Wärmeerträge → ▼ |
+| Heat pump heat produced today | kWh | Heizung → BWP → Wärmeerträge |
+
+</details>
+
+<details>
+<summary><b>System overview and buffer</b>: 7 sensors</summary>
+
+| Entity | Unit | Screen |
+| --- | --- | --- |
+| Outdoor temperature | °C | Heizung → Home |
+| Solar PV power | kW | Heizung → Home |
+| Fireplace power | kW | Heizung → Home |
+| Buffer top temperature | °C | Heizung → Home |
+| Buffer middle temperature | °C | Heizung → Home |
+| Buffer bottom temperature | °C | Heizung → Home |
+| Buffer pressure | bar | Heizung → Home |
+
+</details>
+
+<details>
+<summary><b>Heating circuit 1 and hot water</b>: 5 sensors</summary>
+
+| Entity | Unit | Screen |
+| --- | --- | --- |
+| Heating circuit 1 flow setpoint | °C | Heizung → Heizung → HK 1 |
+| Heating circuit 1 flow temperature | °C | Heizung → Heizung → HK 1 |
+| Heating circuit 1 return temperature | °C | Heizung → Heizung → HK 1 |
+| Heating circuit 1 flow rate | l/min | Heizung → Heizung → HK 1 |
+| Hot water setpoint | °C | Heizung → Wasser |
+
+</details>
+
+<details>
+<summary><b>Wood stove (EOS)</b>: 6 sensors, 1 binary sensor</summary>
+
+| Entity | Unit | Screen |
+| --- | --- | --- |
+| Combustion chamber temperature | °C | EOS → Kachelofen |
+| Stove power | kW | EOS → Kachelofen |
+| Stove yield today | kWh | EOS → Kachelofen |
+| Stove state | text | EOS → Kachelofen |
+| Stove flow temperature | °C | Heizung → Kamin |
+| Stove return temperature | °C | Heizung → Kamin |
+| Stove pump | on/off | derived from stove power |
+
+</details>
+
+Text sensors (status, mode, defrost, stove state) only recognise states that
+have been captured so far; others show as *unknown* until they are added.
+[docs/sensor-map.md](docs/sensor-map.md) has every mapped screen and value.
+
+## Energy dashboard
+
+Add **Heat pump energy consumption today** under **Settings → Energy →
+Individual devices**. It has 0.1 kWh resolution and resets at midnight. The
+lifetime total counts whole kWh only, and **Heat pump heat produced today**
+gives you a real daily COP (heat produced ÷ consumption).
+
+One OCR misread could otherwise leave a permanent spike in the statistics, so
+readings no real meter can produce (a drop other than the midnight reset, or a
+rise faster than 30 kW) are rejected and the previous value is kept.
+
+## How it works
+
+The Touchdisplay runs a VNC server on your local network. BRUNNER's own app and
+cloud (`mybrunner.de`) are screen sharing on top of that same VNC: there is no
+data API behind them, and no Modbus without the Energiemanager board. So this
+integration reads the screen the way you would:
+
+1. connect to the display over VNC (a small pure-Python client),
+2. tap through to each screen,
+3. capture it and read the numbers at known positions with a bundled digit
+   matcher,
+4. publish them as Home Assistant entities.
+
+> [!NOTE]
+> Reading the screens takes over the panel for a few seconds. It only happens
+> while the display shows its clock screensaver. If someone is using the panel,
+> the integration waits until the screensaver is back (it learns how long the
+> panel takes to time out), and the entities keep their last values meanwhile.
+
+## Troubleshooting
+
+**A value is wrong or missing.** Turn on **Save screenshots of every poll** in
+the options. Each poll then writes a folder to
+`/config/brunner_screenshots/<entry id>/<timestamp>/` with every captured frame
+as a numbered PNG and a `run.json` with the outcome and the values read. Polls
+skipped because someone was using the panel aren't saved. Please
+[open a bug report](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
+with the PNG of the affected screen, then turn the option off again.
+
+**Sensors show *unknown* after a restart.** The first read waits until nobody is
+using the panel. Values appear after the first successful poll.
+
+## Security
+
+> [!WARNING]
+> The Touchdisplay's VNC server has **no password**. This is how the panel
+> ships, not something this integration adds: anyone who can reach port 5900
+> can see and operate your heating. Keep the display on a trusted network and
+> never expose that port to the internet. See [SECURITY.md](SECURITY.md) for
+> more, and to report a vulnerability.
+
+## Development
+
+<details>
+<summary>Tests, OCR internals and repository layout</summary>
+
+### Tests
+
+```bash
+pip install -r requirements-test.txt -r requirements-lint.txt
+ruff check .
+pytest tests/test_ocr_offline.py tests/test_backoff.py   # offline OCR regression
+```
+
+- **Mocked setup:** sets up the integration in a real Home Assistant core with
+  the display mocked. Install `requirements-test-ha.txt` and run
+  `pytest tests/test_setup_mocked.py -o asyncio_mode=auto`.
+- **Live end-to-end:** needs the display. Run
+  `BRUNNER_TEST_HOST=<display-ip> pytest tests/test_live_setup.py -o asyncio_mode=auto`.
+
+### OCR
+
+Values use a fixed GUI font at fixed positions, so the OCR
+([`ocr.py`](custom_components/brunner/ocr.py)) is a digit template matcher. It
+crops each region, thresholds it (some values are white on colour), splits it
+into glyphs and matches each glyph against bundled templates
+([`glyphs.npz`](custom_components/brunner/glyphs.npz)). Only the number is read;
+units are known from the region. The templates are built by
+[`scripts/train_glyphs.py`](scripts/train_glyphs.py), which uses Tesseract only
+at training time. To check readings against your own display, run
+`python scripts/poll_once.py <host> --dump`.
+
+### Repository layout
 
 ```
-custom_components/brunner/   # the integration
-  vnc.py                     # dependency-free RFB client (capture + tap)
-  coordinator.py             # poll loop (OCR regions: TODO)
-  sensor.py                  # entity definitions (mirror docs/sensor-map.md)
-  config_flow.py             # UI setup (host/port/interval)
-docs/sensor-map.md           # every mapped screen + values + HA entity names
-docs/screens/                # reference screenshots
-scripts/                     # standalone VNC capture/probe tools used to map
+custom_components/brunner/
+  vnc.py            dependency-free VNC client (capture and tap)
+  reader.py         navigates the screens and reads one full poll
+  regions.py        screens, tap paths and value regions
+  ocr.py            digit matcher; glyphs.npz holds its templates
+  enums.py          text states; enum_templates.npz holds their templates
+  screensaver.py    clock screensaver detection
+  backoff.py        retry timing while the panel is in use
+  counters.py       energy counter spike guard
+  screenshots.py    optional per-poll screenshot saving
+  coordinator.py    poll loop
+  sensor.py, binary_sensor.py, config_flow.py
+docs/sensor-map.md  every mapped screen, value and entity
+docs/screens/       reference screenshots (also used by the tests)
+scripts/            capture, probe and training tools
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the release steps.
+
+</details>
 
 ## Disclaimer
 
-Unofficial, not affiliated with Ulrich Brunner GmbH. Read‑only by design; use at
-your own risk. "BRUNNER", "myBRUNNER", "BWP", "EOS", "BHZ" are trademarks of
-their owner.
+Unofficial, and not affiliated with Ulrich Brunner GmbH. The integration only
+reads values and doesn't change any settings; use it at your own risk.
+"BRUNNER", "myBRUNNER", "BWP", "EOS" and "BHZ" are trademarks of their owner.
