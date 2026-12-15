@@ -80,7 +80,7 @@ SCREENS: tuple[Screen, ...] = (
         "system_overview",
         taps=(TAB_HEIZUNG, (40, 45)),
         regions=(
-            Region("outdoor_temp", (278, 148, 315, 166)),
+            Region("outdoor_temp", (250, 142, 315, 166)),  # wide: "-12 °C" grows left
             Region("solar_pv_power", (66, 145, 102, 163)),
             Region("fireplace_power", (66, 250, 102, 268)),
             Region("buffer_top_temp", (263, 246, 293, 262), invert=True),

@@ -56,6 +56,13 @@ CASES = [
     ("system-overview.png", (66, 145, 102, 163), False, 0.0),
     ("system-overview.png", (66, 250, 102, 268), False, 4.5),
     ("system-overview.png", (315, 405, 345, 421), False, 1.5),
+    ("system-overview.png", (250, 142, 315, 166), False, 3.0),  # outdoor
+    # Bold '9' used to read as '3' (outdoor) and '0' (buffer 39 -> 30).
+    ("system-overview-9c.png", (250, 142, 315, 166), False, 9.0),  # outdoor
+    ("system-overview-9c.png", (263, 345, 305, 362), True, 39.0),
+    ("system-overview-9c.png", (263, 246, 293, 262), True, 55.0),
+    ("system-overview-9c.png", (263, 296, 293, 312), True, 41.0),
+    ("system-overview-9c.png", (66, 250, 102, 268), False, 6.2),
     ("bwp-sensors.png", (290, 122, 322, 140), False, 0.0),
     ("bwp-sensors.png", (228, 293, 248, 309), False, 6.0),
     ("bwp-sensors.png", (288, 293, 308, 309), False, 3.0),

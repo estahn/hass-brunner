@@ -45,6 +45,14 @@ SAMPLES = [
     ("scratch/poll_bwp_sensors.png", (275, 205, 322, 226), False),  # 19 -> 9
 ]
 
+# Hand-labelled glyphs: (png, box, invert, glyph index within the box, char).
+# For a char listed here these REPLACE the Tesseract-labelled samples, which
+# mislabelled enough glyphs to poison the '9' template (bold 9 read as 3/0).
+PINNED = [
+    ("docs/screens/system-overview-9c.png", (250, 142, 315, 166), False, 0, "9"),
+    ("docs/screens/system-overview-9c.png", (263, 345, 305, 362), True, 1, "9"),
+]
+
 
 def binarise(crop: Image.Image, invert: bool) -> np.ndarray:
     arr = np.asarray(crop.convert("L"), dtype=np.float32)
@@ -107,6 +115,13 @@ def main() -> None:
                 continue
             tight = sub[rows.min():rows.max() + 1, colz.min():colz.max() + 1]
             samples.setdefault(ch, []).append(normalise(tight))
+
+    pinned: dict[str, list[np.ndarray]] = {}
+    for png, box, invert, idx, ch in PINNED:
+        ink = binarise(Image.open(png).crop(box), invert)
+        g = _ocr._segment(ink)[idx]
+        pinned.setdefault(ch, []).append(normalise(g.bitmap))
+    samples.update(pinned)
 
     templates: dict[str, np.ndarray] = {}
     for ch in "0123456789":

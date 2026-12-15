@@ -6,6 +6,10 @@ on:
   schedule:
     - cron: "0 0 * * 0"
 
+# Least privilege: no job here writes to the repo or its PRs.
+permissions:
+  contents: read
+
 jobs:
   hacs:
     name: HACS
