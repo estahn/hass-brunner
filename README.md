@@ -29,10 +29,27 @@ Energiemanager / Smart Home (BSH) Modbus board.
 ## Requirements
 
 - A BRUNNER system with a **Touchdisplay 2.0/3.0** that Home Assistant can reach
-  over the network. Tested on a BWP 13 green with EOS wood stove and BHZ.
+  over the network. See [Supported setups](#supported-setups).
 - The display's VNC server on port 5900 (enabled by default on the systems
   tested).
 - Home Assistant 2024.1 or newer.
+
+## Supported setups
+
+The integration reads values from fixed positions on the display, so it works
+where the screens look like the ones it was built from.
+
+| Setup | Status |
+| --- | --- |
+| BWP 13 green heat pump, EOS wood stove (Kachelofen), BHZ, Solar-PV, one heating circuit; Touchdisplay in German and English | ✅ Tested daily |
+| Other BWP models, other units, more heating circuits | ❓ Untested: likely partly working |
+| Other display firmware or languages | ❓ Untested |
+
+Values that a setup doesn't have, or that sit somewhere else on its screens,
+show as *unknown* or wrong. **Help add your setup:** turn on
+[saving screenshots](#troubleshooting), let one poll run, and
+[open a bug report](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
+with the PNGs and what each screen should read.
 
 ## Installation
 

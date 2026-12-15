@@ -23,13 +23,12 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import BrunnerConfigEntry
-from .const import DOMAIN
 from .coordinator import BrunnerCoordinator
+from .entity import brunner_device_info
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -175,12 +174,7 @@ class BrunnerSensor(CoordinatorEntity[BrunnerCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry_id)},
-            name="Brunner Heating",
-            manufacturer="Ulrich Brunner GmbH",
-            model="BWP 13 green",
-        )
+        self._attr_device_info = brunner_device_info(entry_id)
 
     @property
     def native_value(self) -> object:
