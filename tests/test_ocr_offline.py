@@ -411,7 +411,7 @@ def test_read_all_hands_every_capture_to_on_capture(monkeypatch):
         "h", 0, ocr=None, screens=screens, enum_screens=(),
         on_capture=lambda label, im: seen.append(label),
     )
-    assert seen == ["screensaver", "dialog_check_1", "nolandmark"]
+    assert seen == ["screensaver", "dialog_check_1", "home_menu", "nolandmark", "home_menu"]
 
 
 def test_read_all_labels_navigation_retry(monkeypatch):
@@ -435,4 +435,123 @@ def test_read_all_labels_navigation_retry(monkeypatch):
         "h", 0, ocr=None, screens=screens, enum_screens=(),
         on_capture=lambda label, im: seen.append(label),
     )
-    assert seen == ["screensaver", "dialog_check_1", "lost", "lost_retry"]
+    assert seen == [
+        "screensaver", "dialog_check_1", "home_menu", "lost", "lost_retry", "home_menu",
+    ]
+
+
+# --- Buttons are checked before they are tapped ------------------------------
+TAB_EOS, TAB_HEIZUNG, TAB_BWP = regions.TAB_EOS, regions.TAB_HEIZUNG, regions.TAB_BWP
+_HOME_SHOTS = {
+    TAB_EOS: "brunner-eos.png",
+    TAB_HEIZUNG: "system-overview.png",
+    TAB_BWP: "brunner-bwp.png",
+}
+_WAKE_TAP = (230, 465)
+
+
+def _shot(name):
+    return Image.open(os.path.join(_SCREENS, name)).convert("RGB")
+
+
+class _FakePanel:
+    """Shows the tab last tapped, passed through ``alter``; records all taps."""
+
+    def __init__(self, reader, monkeypatch, alter=lambda im: im, drop=()):
+        self.taps, self.tab, self.awake = [], TAB_HEIZUNG, False
+        self._alter, self._drop = alter, set(drop)
+        monkeypatch.setattr(reader, "capture_once", self._capture)
+        monkeypatch.setattr(reader, "tap_once", self._tap)
+        monkeypatch.setattr(reader.time, "sleep", lambda s: None)
+
+    def _tap(self, host, port, x, y, settle=0):
+        self.taps.append((x, y))
+        if not self.awake:
+            self.awake = True  # the first tap only wakes the panel
+        elif len(self.taps) not in self._drop and (x, y) in _HOME_SHOTS:
+            self.tab = (x, y)
+
+    def _capture(self, host, port):
+        from types import SimpleNamespace
+
+        im = (
+            self._alter(_shot(_HOME_SHOTS[self.tab]))
+            if self.awake
+            else _shot("screensaver-clock.png")
+        )
+        return SimpleNamespace(width=im.width, height=im.height, rgb=im.tobytes())
+
+
+def _invert(im):
+    from PIL import ImageOps
+
+    return ImageOps.invert(im)
+
+
+def _dim(im):
+    return im.point(lambda v: v // 2)
+
+
+def _other_tabs(im):
+    im.paste(im.crop((268, 446, 334, 480)), (204, 446))  # "Heizung" where EOS was
+    return im
+
+
+@pytest.mark.parametrize("alter", [_invert, _dim, _other_tabs])
+def test_unknown_layout_is_never_tapped(monkeypatch, alter):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, alter)
+    with pytest.raises(reader.UnknownLayoutError):
+        reader.read_all("h", 0, ocr=None)
+    assert panel.taps == [_WAKE_TAP]
+
+
+def test_moved_menu_icon_is_not_tapped(monkeypatch):
+    """A system without hot water: another icon sits where Water is expected."""
+
+    def alter(im):
+        im.paste(im.crop((480, 0, 560, 93)), (400, 0))
+        return im
+
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, alter)
+    screens = tuple(s for s in regions.SCREENS if s.name in ("hot_water", "fireplace"))
+    values = reader.read_all("h", 0, ocr=None, screens=screens, enum_screens=())
+    assert (440, 45) not in panel.taps
+    assert (199, 45) in panel.taps  # icons that are in place still work
+    assert values["dhw_set_temp"] is None
+
+
+def test_dropped_tab_tap_is_retried_without_tapping_the_wrong_menu(monkeypatch):
+    reader = _load_reader()
+    # Taps: wake, EOS, Home, then Heizung (dropped), Heizung again, icon.
+    panel = _FakePanel(reader, monkeypatch, drop=(4,))
+    screens = (reader.Screen("x", taps=(TAB_HEIZUNG, (440, 45)), landmark=None),)
+    reader.read_all("h", 0, ocr=None, screens=screens, enum_screens=())
+    assert panel.taps[3:6] == [TAB_HEIZUNG, TAB_HEIZUNG, (440, 45)]
+
+
+def test_known_layout_taps_every_screen(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch)
+    screens = tuple(
+        reader.Screen(s.name, taps=s.taps)
+        for s in regions.SCREENS + regions.ENUM_SCREENS
+    )
+    reader.read_all("h", 0, ocr=None, screens=screens, enum_screens=())
+    home = [TAB_EOS, (40, 45)]
+    expected = [_WAKE_TAP, *home, *(t for s in screens for t in s.taps), *home]
+    assert panel.taps == expected
+
+
+@pytest.mark.parametrize(
+    "screenshot",
+    sorted(
+        f for f in os.listdir(_SCREENS)
+        if f not in ("modal-pin.png", "screensaver-clock.png")
+    ),
+)
+def test_tabs_recognised_on_every_screen(screenshot):
+    buttons = _load("brunner_buttons_test", os.path.join(_BRUNNER, "buttons.py"))
+    refs = buttons.load_buttons()
+    assert all(buttons.tab_visible(_shot(screenshot), t, refs) for t in buttons.TABS)
