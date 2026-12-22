@@ -36,6 +36,9 @@ class Screen:
     # A static label region unique to this screen, used to confirm navigation
     # landed correctly (taps are occasionally dropped). None = no check.
     landmark: tuple[int, int, int, int] | None = None
+    # (previous screen, taps): a shorter path that works only straight from that
+    # screen. Used when it was just captured and confirmed; else ``taps``.
+    shortcut: tuple[str, tuple[tuple[int, int], ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +56,8 @@ class EnumScreen:
     taps: tuple[tuple[int, int], ...]
     regions: tuple[EnumRegion, ...] = field(default_factory=tuple)
     landmark: tuple[int, int, int, int] | None = None
+    # See Screen.shortcut.
+    shortcut: tuple[str, tuple[tuple[int, int], ...]] | None = None
 
 
 # Bottom tabs and common top icons (640x480)
@@ -141,6 +146,7 @@ SCREENS: tuple[Screen, ...] = (
 # runs into the number in this small font. Cumulative values switch to German
 # digit grouping past 999 ("1.726 kWh"), hence thousands=True.
 _HEAT_YIELD_TAPS = (TAB_HEIZUNG, (280, 45), (497, 398))
+_SCROLL_DOWN = (48, 398)
 SCREENS = SCREENS + (
     Screen(
         "bwp_heat_yield",
@@ -152,7 +158,8 @@ SCREENS = SCREENS + (
     ),
     Screen(
         "bwp_consumption",
-        taps=_HEAT_YIELD_TAPS + ((48, 398),),  # scroll down to "BWP Verbrauch"
+        taps=_HEAT_YIELD_TAPS + (_SCROLL_DOWN,),  # down to "BWP Verbrauch"
+        shortcut=("bwp_heat_yield", (_SCROLL_DOWN,)),
         regions=(
             Region("bwp_energy_today", (240, 142, 307, 162), thousands=True),
             Region("bwp_energy_total", (480, 328, 574, 348), thousands=True),

@@ -392,7 +392,7 @@ def _load_reader():
     return importlib.import_module("brunner_pkg_test.reader")
 
 
-def test_read_all_hands_every_capture_to_on_capture(monkeypatch):
+def test_capture_screens_hands_every_capture_to_on_capture(monkeypatch):
     reader = _load_reader()
     saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
     ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
@@ -407,14 +407,14 @@ def test_read_all_hands_every_capture_to_on_capture(monkeypatch):
     Screen = reader.Screen
     screens = (Screen(name="nolandmark", taps=(), regions=(), landmark=None),)
     seen = []
-    reader.read_all(
-        "h", 0, ocr=None, screens=screens, enum_screens=(),
+    reader.capture_screens(
+        "h", 0, screens=screens,
         on_capture=lambda label, im: seen.append(label),
     )
     assert seen == ["screensaver", "dialog_check_1", "nolandmark"]
 
 
-def test_read_all_labels_navigation_retry(monkeypatch):
+def test_capture_screens_labels_navigation_retry(monkeypatch):
     reader = _load_reader()
     saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
     ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
@@ -431,8 +431,222 @@ def test_read_all_labels_navigation_retry(monkeypatch):
     monkeypatch.setattr(reader, "landmark_matches", lambda *a, **k: False)
     screens = (reader.Screen(name="lost", taps=(), landmark=(0, 0, 1, 1)),)
     seen = []
-    reader.read_all(
-        "h", 0, ocr=None, screens=screens, enum_screens=(),
+    reader.capture_screens(
+        "h", 0, settle=0, screens=screens,
         on_capture=lambda label, im: seen.append(label),
     )
     assert seen == ["screensaver", "dialog_check_1", "lost", "lost_retry"]
+
+
+def test_all_screens_are_captured_before_any_ocr(monkeypatch):
+    """The panel is only needed for the captures: OCR runs after it's released."""
+    reader = _load_reader()
+    saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
+    ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    frames = iter([saver] + [ui] * 50)
+    events = []
+
+    class _Frame:
+        def __init__(self, im):
+            self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
+
+    def capture(host, port):
+        events.append("panel")
+        return _Frame(next(frames))
+
+    class _Ocr:
+        def read_number(self, *args):
+            events.append("ocr")
+            return 2.0
+
+    class _Enums:
+        def match(self, *args):
+            events.append("ocr")
+            return "heating"
+
+    monkeypatch.setattr(reader, "capture_once", capture)
+    monkeypatch.setattr(reader, "tap_once", lambda *a, **k: events.append("panel"))
+    monkeypatch.setattr(reader, "load_landmarks", dict)  # no refs: all confirmed
+    captures = reader.capture_screens("h", 0)
+    assert "ocr" not in events
+    assert [c.screen for c in captures] == list(reader.SCREENS + reader.ENUM_SCREENS)
+
+    events.clear()
+    values = reader.parse_screens(captures, _Ocr(), _Enums())
+    assert set(events) == {"ocr"}
+    assert values["outdoor_temp"] == 2.0
+    assert values["stove_state"] == values["bwp_status"] == "heating"
+    assert values["bwp_running"] is True
+    assert values["stove_pump"] is True
+
+
+def test_parse_screens_reads_real_frame_and_skips_unconfirmed():
+    reader = _load_reader()
+    image = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    screen = next(s for s in reader.SCREENS if s.name == "system_overview")
+    glyphs, matcher = ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher({})
+
+    values = reader.parse_screens([reader.Capture(screen, image, True)], glyphs, matcher)
+    region = next(r for r in screen.regions if r.key == "buffer_top_temp")
+    assert values["buffer_top_temp"] is not None
+    assert values["buffer_top_temp"] == glyphs.read_number(image, region.box, region.invert)
+
+    values = reader.parse_screens([reader.Capture(screen, image, False)], glyphs, matcher)
+    assert all(values[r.key] is None for r in screen.regions)
+
+
+def test_run_recorder_writes_nothing_until_finish(tmp_path):
+    rec = screenshots.RunRecorder(str(tmp_path), 5)
+    rec("screensaver", _img())
+    assert list(tmp_path.iterdir()) == []
+    rec.finish("vnc_error", error="connection closed")  # failed polls keep frames
+    (run,) = tmp_path.iterdir()
+    assert (run / "01_screensaver.png").exists()
+
+
+def test_vnc_capture_converts_bgra_to_rgb():
+    import struct
+
+    vnc = _load("brunner_vnc_test", os.path.join(_BRUNNER, "vnc.py"))
+    client = vnc.BrunnerVnc("h")
+    client.width, client.height = 2, 1
+    reply = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, 2, 1, 0)
+    reply += bytes([3, 2, 1, 0, 6, 5, 4, 0])  # two BGRA pixels
+
+    class _Sock:
+        def __init__(self):
+            self.data = reply
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, n):
+            out, self.data = self.data[:n], self.data[n:]
+            return out
+
+    client._sock = _Sock()
+    assert client.capture().rgb == bytes([1, 2, 3, 4, 5, 6])
+
+
+# --- Adaptive waits, against a simulated panel with a fake clock --------------
+
+
+class _FakePanel:
+    """Heat yield -> scroll -> consumption, each drawn ``delay`` s after a tap.
+
+    ``partial`` seconds before a screen is complete, its value boxes are blank.
+    """
+
+    SCROLL = (48, 398)
+    OPEN_YIELD = (497, 398)
+
+    def __init__(self, reader, monkeypatch, delay, partial=0.0, drop=()):
+        import types
+
+        self.now = 0.0
+        self.delay, self.partial, self.drop = delay, partial, set(drop)
+        self.taps = []
+        self.page = self.drawn = "other"
+        self.ready = 0.0
+        self.shots = {
+            "other": "system-overview.png",
+            "yield": "bwp-heat-yield-de.png",
+            "consumption": "bwp-consumption-de.png",
+        }
+        self.shots = {
+            k: Image.open(os.path.join(_SCREENS, v)).convert("RGB")
+            for k, v in self.shots.items()
+        }
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(reader, "time", clock)
+        monkeypatch.setattr(reader, "tap_once", self.tap)
+        monkeypatch.setattr(reader, "capture_once", self.capture)
+        self.screens = tuple(
+            s for s in reader.SCREENS if s.name in ("bwp_heat_yield", "bwp_consumption")
+        )
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def tap(self, host, port, x, y, settle=1.0):
+        self.taps.append((x, y))
+        if len(self.taps) not in self.drop:
+            self.drawn = self._visible()
+            if (x, y) == self.OPEN_YIELD:
+                self.page = "yield"
+            elif (x, y) == self.SCROLL and self.page == "yield":
+                self.page = "consumption"
+            else:
+                self.page = "other"
+            self.ready = self.now + self.delay
+        self.now += settle
+
+    def _visible(self):
+        return self.page if self.now >= self.ready else self.drawn
+
+    def capture(self, host, port):
+        import types
+
+        self.now += 0.05
+        image = self.shots[self._visible()].copy()
+        if self.now < self.ready + self.partial:
+            image.paste((255, 255, 255), (100, 100, 640, 440))  # labels only
+        return types.SimpleNamespace(width=640, height=480, rgb=image.tobytes())
+
+    def run(self, reader):
+        seen = []
+        captures = reader.capture_screens(
+            "h", 0, screens=self.screens, require_screensaver=False,
+            on_capture=lambda label, im: seen.append(label),
+        )
+        values = reader.parse_screens(
+            captures, ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher({})
+        )
+        nav = [t for t in self.taps[2:-2]]  # without the Home taps at either end
+        return seen[1:], values, nav
+
+
+_ENERGY = {"bwp_heat_today": 57.6, "bwp_energy_today": 17.9, "bwp_energy_total": 866}
+
+
+def _energy(values):
+    return {k: values[k] for k in _ENERGY}
+
+
+def test_fast_panel_is_read_early_and_consumption_scrolls_on(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1)
+    seen, values, nav = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_consumption"]
+    assert _energy(values) == _ENERGY
+    assert nav == [*panel.screens[0].taps, panel.SCROLL]
+    # Home taps 1.6 s, two in-between taps 1.0 s; well under 1 s per screen.
+    assert panel.now < 1.6 + 1.0 + 2 * 0.7
+
+
+def test_half_drawn_screen_is_not_read(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, partial=0.4)
+    seen, values, _ = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_consumption"]
+    assert _energy(values) == _ENERGY
+
+
+def test_lost_tap_falls_back_to_full_path(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, drop={6})  # the scroll tap
+    seen, values, nav = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_consumption", "bwp_consumption_retry"]
+    assert _energy(values) == _ENERGY
+    assert nav == [*panel.screens[0].taps, panel.SCROLL, *panel.screens[1].taps]
+
+
+def test_shortcut_not_used_when_previous_screen_unconfirmed(monkeypatch):
+    reader = _load_reader()
+    # Both attempts to open heat yield are lost, so scrolling on would be wrong.
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, drop={5, 8})
+    seen, values, nav = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_heat_yield_retry", "bwp_consumption"]
+    assert values["bwp_heat_today"] is None
+    assert values["bwp_energy_today"] == 17.9
+    assert nav[6:] == list(panel.screens[1].taps)

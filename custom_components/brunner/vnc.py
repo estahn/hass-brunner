@@ -147,10 +147,9 @@ class BrunnerVnc:
                 buf[dst : dst + rw * 4] = data[src : src + rw * 4]
         # BGRA -> RGB
         rgb = bytearray(self.width * self.height * 3)
-        for i in range(self.width * self.height):
-            rgb[i * 3] = buf[i * 4 + 2]
-            rgb[i * 3 + 1] = buf[i * 4 + 1]
-            rgb[i * 3 + 2] = buf[i * 4]
+        rgb[0::3] = buf[2::4]
+        rgb[1::3] = buf[1::4]
+        rgb[2::3] = buf[0::4]
         return Frame(self.width, self.height, bytes(rgb))
 
     def tap(self, x: int, y: int, settle: float = 1.0) -> None:

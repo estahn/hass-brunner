@@ -1,5 +1,8 @@
 """Tie VNC capture, navigation and OCR together into a single poll.
 
+A poll has two phases: :func:`capture_screens` drives the panel and collects one
+frame per screen, then :func:`parse_screens` reads the values offline.
+
 Kept free of Home Assistant imports so it can be exercised standalone against a
 live display (see scripts/poll_once.py).
 """
@@ -7,7 +10,9 @@ live display (see scripts/poll_once.py).
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PIL import Image
 
@@ -42,6 +47,14 @@ _MODAL_ESC_TAP = (410, 412)
 # UI underneath can't press anything that matters.
 _WAKE_TAP = (230, 465)
 
+# Navigation timing, in seconds. Between the taps of a path a short fixed wait
+# has to do (nothing on those screens is checked); a tap that gets lost shows up
+# as a missing landmark and triggers the slow retry. After the last tap we look
+# at the screen after _MIN_SETTLE and then every _POLL_STEP.
+_STEP_SETTLE = 0.5
+_MIN_SETTLE = 0.3
+_POLL_STEP = 0.15
+
 
 class ModalPresentError(RuntimeError):
     """A blocking dialog is open on the panel and could not be dismissed."""
@@ -72,65 +85,131 @@ def _modal_present(image: Image.Image, landmarks: dict) -> bool:
 CaptureHook = Callable[[str, Image.Image], None]
 
 
+def _capture_image(host: str, port: int) -> Image.Image:
+    frame = capture_once(host, port)
+    return Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+
+
 def _grab(host: str, port: int, label: str, on_capture: CaptureHook | None) -> Image.Image:
     """Capture the framebuffer as an image and hand it to ``on_capture``."""
-    frame = capture_once(host, port)
-    image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+    image = _capture_image(host, port)
     if on_capture is not None:
         on_capture(label, image)
     return image
 
 
+def _value_boxes(screen: Screen | EnumScreen) -> list[tuple[int, int, int, int]]:
+    boxes = [region.box for region in screen.regions]
+    if isinstance(screen, Screen):
+        boxes += [region.box for region in screen.enum_regions]
+    return boxes
+
+
+def _wait_for_screen(
+    host: str, port: int, screen: Screen | EnumScreen, refs: list, settle: float
+) -> tuple[Image.Image, bool]:
+    """Capture until ``screen`` is fully drawn, for at most ``settle`` seconds.
+
+    The landmark alone isn't enough: a label may be drawn before the values. So
+    two frames in a row must match it and agree on every value box. When time
+    runs out the last frame counts if its landmark matches, exactly as if we had
+    simply waited ``settle`` seconds.
+    """
+    boxes = _value_boxes(screen)
+    deadline = time.monotonic() + settle
+    time.sleep(min(_MIN_SETTLE, settle))
+    previous: list[bytes] | None = None
+    while True:
+        last_chance = time.monotonic() >= deadline
+        image = _capture_image(host, port)
+        ok = any(landmark_matches(image, screen.landmark, ref) for ref in refs)
+        current = [image.crop(box).tobytes() for box in boxes] if ok else None
+        if last_chance or (ok and current == previous):
+            return image, ok
+        previous = current
+        time.sleep(min(_POLL_STEP, max(0.0, deadline - time.monotonic())))
+
+
 def _navigate_and_capture(
-    host, port, taps, settle, landmark_box, landmarks, name, on_capture=None
-):
+    host: str,
+    port: int,
+    screen: Screen | EnumScreen,
+    taps: tuple[tuple[int, int], ...],
+    settle: float,
+    landmarks: dict,
+    on_capture: CaptureHook | None = None,
+) -> tuple[Image.Image, bool]:
     """Run a tap sequence and capture; if a landmark check fails, retry once.
+
+    The first attempt goes as fast as the panel draws. The retry takes the full
+    ``screen.taps`` path and waits ``settle`` after every tap, in case the first
+    one was too quick for the panel.
 
     Returns ``(image, confirmed)``. ``confirmed`` is False when the screen's
     landmark never matched: the image is then some *other* screen, and reading
     its regions would publish that screen's numbers under the wrong names.
     """
+    name = screen.name
     refs = _landmark_refs(landmarks, name)
-    for attempt in (1, 2):
-        for tap in taps:
+    if screen.landmark is None or not refs:
+        # Nothing to recognise the screen by, so only a fixed wait will do.
+        for tap in screen.taps:
             tap_once(host, port, *tap, settle=settle)
-        label = name if attempt == 1 else f"{name}_retry"
-        image = _grab(host, port, label, on_capture)
-        if landmark_box is None or not refs:
-            return image, True
-        if any(landmark_matches(image, landmark_box, ref) for ref in refs):
-            return image, True
-        _LOGGER.debug("Brunner: wrong screen for %s (attempt %d), retrying", name, attempt)
+        return _grab(host, port, name, on_capture), True
+
+    for i, tap in enumerate(taps, start=1):
+        tap_once(host, port, *tap, settle=0 if i == len(taps) else min(_STEP_SETTLE, settle))
+    image, ok = _wait_for_screen(host, port, screen, refs, settle)
+    if on_capture is not None:
+        on_capture(name, image)
+    if ok:
+        return image, True
+
+    _LOGGER.debug("Brunner: wrong screen for %s, retrying slowly", name)
+    for tap in screen.taps:
+        tap_once(host, port, *tap, settle=settle)
+    image = _grab(host, port, f"{name}_retry", on_capture)
+    if any(landmark_matches(image, screen.landmark, ref) for ref in refs):
+        return image, True
     _LOGGER.warning(
         "Brunner: screen %s not confirmed after retry; its values are skipped", name
     )
     return image, False
 
 
-def read_all(
+@dataclass(frozen=True)
+class Capture:
+    """One screen's final frame, waiting to be read by :func:`parse_screens`."""
+
+    screen: Screen | EnumScreen
+    image: Image.Image
+    # False when the landmark never matched: the frame shows some other screen,
+    # so its values must not be read.
+    confirmed: bool
+
+
+def capture_screens(
     host: str,
     port: int,
-    ocr: GlyphOcr,
-    enum_matcher: EnumMatcher | None = None,
     settle: float = 1.0,
-    screens: tuple[Screen, ...] = SCREENS,
-    enum_screens: tuple[EnumScreen, ...] = ENUM_SCREENS,
-    on_screen: Callable[[str, Image.Image], None] | None = None,
+    screens: tuple[Screen | EnumScreen, ...] = SCREENS + ENUM_SCREENS,
     require_screensaver: bool = True,
     on_capture: CaptureHook | None = None,
-) -> dict[str, object]:
-    """Navigate every screen and read its regions, one tap per VNC connection.
+) -> list[Capture]:
+    """Navigate every screen and capture it, one tap per VNC connection.
 
-    Returns a flat ``{sensor_key: value}`` dict (numbers, enum strings, and a
-    derived ``bwp_running`` bool). Unreadable regions map to None.
+    This is the part of a poll that occupies the panel, so nothing is OCR'd
+    here: only the checks that steer navigation (screensaver, dialog, landmark)
+    look at the pixels. The panel is back on Home when this returns.
 
-    ``on_screen(name, image)`` gets the final frame of each screen read.
-    ``on_capture(label, image)`` gets *every* frame, in capture order: the
-    screensaver check, the dialog checks and each navigation attempt (a retry
-    is labelled ``<screen>_retry``). Used to save screenshots per run.
+    ``settle`` is the longest wait for a screen to appear before retrying.
+
+    ``on_capture(label, image)`` gets these frames, in capture order: the
+    screensaver check, the dialog checks and the last frame of each navigation
+    attempt (a retry is labelled ``<screen>_retry``). It runs while the panel is occupied, so it
+    should return quickly.
     """
     landmarks = load_landmarks()
-    values: dict[str, object] = {}
     # Only take over the panel while its screensaver is showing (nobody is using
     # it). Otherwise leave it alone; the coordinator retries shortly.
     if require_screensaver:
@@ -157,14 +236,40 @@ def read_all(
         )
     for tap in _HOME_TAPS:
         tap_once(host, port, *tap, settle=0.5)
+    captures: list[Capture] = []
     for screen in screens:
+        taps = screen.taps
+        if screen.shortcut is not None and captures:
+            previous, short_taps = screen.shortcut
+            if captures[-1].confirmed and captures[-1].screen.name == previous:
+                taps = short_taps
         image, ok = _navigate_and_capture(
-            host, port, screen.taps, settle, screen.landmark, landmarks, screen.name,
-            on_capture,
+            host, port, screen, taps, settle, landmarks, on_capture
         )
-        if on_screen is not None:
-            on_screen(screen.name, image)
-        for region in screen.regions:
+        captures.append(Capture(screen, image, ok))
+    # Return the panel to a neutral Home screen for the local user.
+    for tap in _HOME_TAPS:
+        tap_once(host, port, *tap, settle=0.3)
+    return captures
+
+
+def parse_screens(
+    captures: list[Capture], ocr: GlyphOcr, enum_matcher: EnumMatcher
+) -> dict[str, object]:
+    """Read the values from captured frames; needs no connection to the panel.
+
+    Returns a flat ``{sensor_key: value}`` dict (numbers, enum strings, and the
+    derived ``bwp_running`` / ``stove_pump`` bools). Unreadable regions, and all
+    regions of an unconfirmed screen, map to None.
+    """
+    values: dict[str, object] = {}
+    for capture in captures:
+        screen, image, ok = capture.screen, capture.image, capture.confirmed
+        if isinstance(screen, Screen):
+            regions, enum_regions = screen.regions, screen.enum_regions
+        else:
+            regions, enum_regions = (), screen.regions
+        for region in regions:
             num = (
                 ocr.read_number(image, region.box, region.invert, region.thousands)
                 if ok
@@ -173,21 +278,8 @@ def read_all(
             values[region.key] = (
                 round(num * region.scale, 2) if num is not None else None
             )
-        if enum_matcher is not None:
-            for er in screen.enum_regions:
-                values[er.key] = enum_matcher.match(image, er.box, er.field) if ok else None
-    if enum_matcher is not None:
-        for screen in enum_screens:
-            image, ok = _navigate_and_capture(
-                host, port, screen.taps, settle, screen.landmark, landmarks, screen.name,
-                on_capture,
-            )
-            if on_screen is not None:
-                on_screen(screen.name, image)
-            for region in screen.regions:
-                values[region.key] = (
-                    enum_matcher.match(image, region.box, region.field) if ok else None
-                )
+        for er in enum_regions:
+            values[er.key] = enum_matcher.match(image, er.box, er.field) if ok else None
     # Derived: the heat pump is running when it moves water / makes heat. This is
     # more reliable than OCR'ing the tiny fan/compressor pills.
     flow_rate = values.get("bwp_flow_rate")
@@ -202,7 +294,4 @@ def read_all(
     values["stove_pump"] = (
         bool(stove_p > 0) if isinstance(stove_p, (int, float)) else None
     )
-    # Return the panel to a neutral Home screen for the local user.
-    for tap in _HOME_TAPS:
-        tap_once(host, port, *tap, settle=0.3)
     return values

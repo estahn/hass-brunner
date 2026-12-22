@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Run one full navigation+OCR poll against a live Brunner touchdisplay.
+"""Run one full poll against a live Brunner touchdisplay and time it.
 
-Usage: python scripts/poll_once.py <host> [port]
-Standalone (no Home Assistant). Optionally dumps each visited screen to scratch/.
+Usage: python scripts/poll_once.py <host> [port] [--dump]
+Standalone (no Home Assistant), using the integration's own reader. Takes over
+the panel even if someone is using it. --dump saves each frame to scratch/.
 """
 
 from __future__ import annotations
 
+import importlib
+import logging
 import os
 import sys
+import time
+import types
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "custom_components", "brunner")
-)
-import enums as _enums  # noqa: E402
-import ocr as _ocr  # noqa: E402
-import regions as _regions  # noqa: E402
-import vnc as _vnc  # noqa: E402
-
-# reader.py uses relative imports; replicate its logic here without the package.
-from PIL import Image  # noqa: E402
+# Import the package's modules without its __init__.py, which needs Home Assistant.
+_pkg = types.ModuleType("brunner")
+_pkg.__path__ = [
+    os.path.join(os.path.dirname(__file__), "..", "custom_components", "brunner")
+]
+sys.modules["brunner"] = _pkg
+reader = importlib.import_module("brunner.reader")
+ocr = importlib.import_module("brunner.ocr")
+enums = importlib.import_module("brunner.enums")
 
 
 def main() -> None:
@@ -29,46 +33,28 @@ def main() -> None:
         sys.exit(2)
     host = args[0]
     port = int(args[1]) if len(args) > 1 else 5900
-    dump = "--dump" in sys.argv
-    O = _ocr.GlyphOcr.load(
-        os.path.join(
-            os.path.dirname(__file__), "..", "custom_components", "brunner", "glyphs.npz"
-        )
+    logging.basicConfig(level=logging.DEBUG, format="%(message)s")
+    logging.getLogger("PIL").setLevel(logging.INFO)
+
+    start = time.monotonic()
+    frames = []
+
+    def on_capture(label, image):
+        frames.append((label, image))
+        print(f"  {time.monotonic() - start:5.1f} s  {label}")
+
+    captures = reader.capture_screens(
+        host, port, require_screensaver=False, on_capture=on_capture
     )
-    E = _enums.EnumMatcher.load(
-        os.path.join(
-            os.path.dirname(__file__), "..", "custom_components", "brunner",
-            "enum_templates.npz",
-        )
+    print(f"panel occupied for {time.monotonic() - start:.1f} s")
+    if "--dump" in sys.argv:
+        os.makedirs("scratch", exist_ok=True)
+        for label, image in frames:
+            image.save(f"scratch/poll_{label}.png")
+
+    values = reader.parse_screens(
+        captures, ocr.GlyphOcr.load(), enums.EnumMatcher.load()
     )
-    values: dict[str, object] = {}
-    for tap in ((230, 465), (40, 45)):
-        _vnc.tap_once(host, port, *tap, settle=0.5)
-    for screen in _regions.SCREENS:
-        for tap in screen.taps:
-            _vnc.tap_once(host, port, *tap, settle=1.0)
-        fr = _vnc.capture_once(host, port)
-        im = Image.frombytes("RGB", (fr.width, fr.height), fr.rgb)
-        if dump:
-            im.save(f"scratch/poll_{screen.name}.png")
-        for r in screen.regions:
-            values[r.key] = O.read_number(im, r.box, r.invert)
-        for er in screen.enum_regions:
-            values[er.key] = E.match(im, er.box, er.field)
-    for screen in _regions.ENUM_SCREENS:
-        for tap in screen.taps:
-            _vnc.tap_once(host, port, *tap, settle=1.0)
-        fr = _vnc.capture_once(host, port)
-        im = Image.frombytes("RGB", (fr.width, fr.height), fr.rgb)
-        if dump:
-            im.save(f"scratch/poll_{screen.name}.png")
-        for r in screen.regions:
-            values[r.key] = E.match(im, r.box, r.field)
-    fr_ = values.get("bwp_flow_rate") or 0
-    hp_ = values.get("bwp_heating_power") or 0
-    values["bwp_running"] = bool(fr_ > 0 or hp_ > 0)
-    for tap in ((230, 465), (40, 45)):
-        _vnc.tap_once(host, port, *tap, settle=0.3)
     width = max(len(k) for k in values)
     for k, val in values.items():
         print(f"  {k:<{width}}  {val}")

@@ -163,6 +163,16 @@ Archive is rolling 2 h graphs only — no history backfill.
 ## Poller build — done
 - Exact pixel boxes + polarity per value live in `custom_components/brunner/regions.py`.
 - Navigation macros (tap sequences, one tap per VNC connection) in `reader.py`.
+- A poll captures all screens first (`capture_screens`), returns the panel to
+  Home, then reads the frames (`parse_screens`). Only the screensaver, dialog and
+  landmark checks look at pixels while the panel is occupied; they steer
+  navigation. Debug PNGs are also written after the panel is released.
+- Waits adapt to the panel: 0.5 s between the taps of a path; after the last tap
+  the reader captures from 0.3 s on until the landmark matches and two frames in
+  a row agree on every value box, for at most 1 s. If the screen isn't confirmed,
+  the retry uses the full path with 1 s after every tap.
+- `bwp_consumption` is reached with one scroll tap from `bwp_heat_yield` (its
+  `shortcut`), or by the full path if that screen wasn't confirmed.
 - OCR via bundled digit templates (`ocr.py` + `glyphs.npz`), verified live.
 - Default poll cadence 5 min (`const.py`) to minimise local‑display takeover.
 
