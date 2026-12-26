@@ -251,8 +251,7 @@ Archive is rolling 2 h graphs only — no history backfill.
 - `stove_state` German states: `burn_off` ("Stufe 3 - Abbrand"), `burn_out`
   ("Stufe 4 - Ausbrand" — the natural reload-wood signal), `embers`
   ("Stufe 5 - Glut").
-- The blocking-dialog (`modal`) reference is English-only; a German keypad
-  dialog may not be recognised until one is captured and seeded.
+- The blocking-dialog references are `modal` (English) and `modal@de`.
 
 ## Screensaver backoff (2026-12-14)
 - **Setup no longer fails while the panel is in use.** Setup only checks the
@@ -269,6 +268,27 @@ Archive is rolling 2 h graphs only — no history backfill.
   is cancelled when a poll starts.
 - Panel in use -> retry after T + 10 s, then 2x, 4x, ... capped at the scan
   interval (minimum 30 s); a successful poll resets it.
+
+## Dark design and other units (Touchdisplay 2.0, 2026-12-26)
+From the screenshots in issues #9 (BWP 13, Solar-PV, oil boiler, two heating
+circuits) and #10 (BWP 9, no Solar-PV, two heating circuits).
+- **Dark design**: same pixels as the light one, other colours. Frames are
+  inverted before landmarks and text states are compared (`theme.py`), so the
+  light references work for both (scores 0.0001-0.001, threshold 0.012). Only
+  the tabs and menu icons need dark references (`<name>@dark` in `buttons.npz`).
+  Setpoint fields are dark-on-light in both (`Region(inset=True)`).
+- **Menu order**: units a system lacks have no icon, and the others move left.
+  Without Solar-PV, Settings (PIN dialog) sits where Water used to be. Icons are
+  therefore looked up along the whole menu bar (`find_icon`).
+- **"Verbindungsaufbau"** (orange bar instead of the clock): the display ignores
+  tab taps meanwhile. The reader waits for it to go, and checks that the tapped
+  tab really became the active one.
+- The overview's stove box can show a temperature instead of kW; it is then not
+  read as `fireplace_power`. Its landmark is the hot water label, as Solar-PV is
+  optional.
+- Open for these systems: `bwp_heat_today` needs the page title "BWP 13", so not
+  on a BWP 9. On #9 the BWP icon opens the "Viessmann" (oil boiler) page first,
+  so neither energy page is reached. Needs screenshots of those pages.
 
 ## Still open
 - Fan % and compressor rev/s: rendered in a ~6px pill font, too small to OCR

@@ -19,6 +19,7 @@ sys.path.insert(
 )
 import enums as _enums  # noqa: E402
 import regions as _regions  # noqa: E402
+import theme as _theme  # noqa: E402
 
 # (capture png, {field: label}) — the label is the state shown in that capture.
 SEEDS = [
@@ -81,7 +82,7 @@ def main() -> None:
         image = Image.open(png)
         for field, label in labels.items():
             box = BOXES[field]
-            templates[f"{field}::{label}"] = _enums.normalise_region(image, box)
+            templates[f"{field}::{label}"] = _enums.normalise_region(_theme.as_light(image), box)
             print(f"seeded {field}::{label} from {png}")
     out = "custom_components/brunner/enum_templates.npz"
     np.savez_compressed(out, **templates)
