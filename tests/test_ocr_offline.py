@@ -65,6 +65,9 @@ CASES = [
     ("bwp-sensors.png", (290, 122, 322, 140), False, 0.0),
     ("bwp-sensors.png", (228, 293, 248, 309), False, 6.0),
     ("bwp-sensors.png", (288, 293, 308, 309), False, 3.0),
+    # A 5 px wide small-font '7' ("7 bar") used to read as '1'.
+    ("bwp-sensors-de.png", (228, 293, 248, 309), False, 7.0),
+    ("bwp-sensors-de.png", (288, 293, 308, 309), False, 5.0),
     ("hotwater-a.png", (272, 269, 302, 284), False, 50.0),
     # Wood stove combustion chamber (large font)
     ("brunner-eos.png", (249, 145, 345, 180), False, 246.0),
@@ -199,7 +202,9 @@ _LANDMARK_SHOTS = {
     "bwp-status.png": "bwp_status",
     # German UI
     "bwp-status-de.png": "bwp_status",
+    "bwp-sensors-de.png": "bwp_sensors",
     "eos-stove-de.png": "eos_stove",
+    "eos-stove-glut-de.png": "eos_stove",
     "hotwater-de.png": "hot_water",
     "bwp-consumption-de.png": "bwp_consumption",
     "bwp-heat-yield-de.png": "bwp_heat_yield",
@@ -236,6 +241,7 @@ _ENUM_BOX.update({r.field: r.box for s in regions.SCREENS for r in s.enum_region
         ("bwp-status-de.png", "bwp_defrost", "off"),
         ("eos-stove-de.png", "stove_state", "burn_off"),
         ("eos-stove-ausbrand-de.png", "stove_state", "burn_out"),
+        ("eos-stove-glut-de.png", "stove_state", "embers"),
     ],
 )
 def test_german_enums(screenshot, field, expected):

@@ -135,13 +135,16 @@ class GlyphOcr:
             return "-"
         # '1' is a full-height but distinctly narrow stroke; template SSD alone
         # confuses it with '3' at tiny sizes, so recognise it by shape here.
-        if bh >= ref_h * 0.7 and gw <= ref_h * 0.45:
-            # ...but in the smallest (10 px) font a '7' is just as narrow. A '7'
-            # slants down to the LEFT, so its bottom ink sits at the left edge,
-            # whereas a '1' ends in a centred/right stem or a full-width base.
-            if gw >= 3 and _bottom_centroid(g.bitmap) < 0.35:
+        if bh >= ref_h * 0.7:
+            # ...but in the smallest (10 px) font a '7' is just as narrow (4 or
+            # 5 px, depending on where it falls on the pixel grid). A '7' slants
+            # down to the LEFT, so its bottom ink sits at the left edge, whereas
+            # a '1' ends in a centred/right stem or a full-width base. No other
+            # digit this narrow is bottom-left heavy.
+            if 3 <= gw <= ref_h * 0.5 and _bottom_centroid(g.bitmap) < 0.35:
                 return "7"
-            return "1"
+            if gw <= ref_h * 0.45:
+                return "1"
         if self._stack is None:
             return "?"
         norm = _normalise(g.bitmap)
