@@ -1,0 +1,91 @@
+"""Check that a button is where we expect it before tapping it.
+
+Taps go to fixed positions. On a panel with other units, another menu order or
+another design, the same position can be a different button (e.g. the flue gas
+test instead of hot water). So every tab and menu icon is compared with a
+reference image first, and only tapped if it matches.
+
+References come from the screenshots in docs/screens/ (scripts/train_buttons.py).
+Icons are cropped without their caption, so they don't depend on the language.
+The comparison uses raw brightness, without contrast stretching: a panel dimmed
+behind a dialog, or in the dark design, must not match.
+
+No package-relative imports, so tests can load it standalone.
+"""
+
+from __future__ import annotations
+
+import os
+
+import numpy as np
+from PIL import Image
+
+Tap = tuple[int, int]
+Box = tuple[int, int, int, int]
+
+# Tabs along the bottom: tap position -> (name, label box).
+TABS: dict[Tap, tuple[str, Box]] = {
+    (230, 465): ("eos", (204, 455, 258, 476)),
+    (300, 465): ("heizung", (268, 455, 334, 476)),
+    (370, 465): ("bwp", (344, 455, 396, 476)),
+}
+
+# Icons along the top: eight 80 px wide cells, all tapped at this height.
+ICON_TAP_Y = 45
+_ICON_WIDTH = 80
+
+# Max mean-squared brightness difference ([0,1]). The right button scores
+# 0.0000 in every reference screenshot, the closest wrong icon 0.0056.
+BUTTON_THRESHOLD = 0.002
+
+
+def is_icon(tap: Tap) -> bool:
+    return tap[1] == ICON_TAP_Y
+
+
+def icon_box(tap: Tap) -> Box:
+    left = tap[0] // _ICON_WIDTH * _ICON_WIDTH
+    return (left + 8, 8, left + 72, 70)
+
+
+def icon_key(tab: Tap, tap: Tap) -> str:
+    """Reference name of a menu icon; each tab has its own menu."""
+    return f"icon:{TABS[tab][0]}:{tap[0] // _ICON_WIDTH}"
+
+
+def tab_keys(tab: Tap) -> tuple[str, str]:
+    """Reference names of a tab: it is shaded while it is the active one."""
+    name = TABS[tab][0]
+    return f"tab:{name}:active", f"tab:{name}:inactive"
+
+
+def crop(image: Image.Image, box: Box) -> np.ndarray:
+    return np.asarray(image.crop(box).convert("L"), dtype=np.uint8)
+
+
+def load_buttons(path: str | None = None) -> dict[str, np.ndarray]:
+    if path is None:
+        path = os.path.join(os.path.dirname(__file__), "buttons.npz")
+    with np.load(path) as data:
+        return {k: data[k] for k in data.files}
+
+
+def _matches(image: Image.Image, box: Box, reference: np.ndarray | None) -> bool:
+    if reference is None:  # no reference: never tap
+        return False
+    live = crop(image, box)
+    if live.shape != reference.shape:
+        return False
+    diff = (live.astype(np.float32) - reference.astype(np.float32)) / 255.0
+    return float(np.mean(diff**2)) <= BUTTON_THRESHOLD
+
+
+def tab_visible(image: Image.Image, tab: Tap, refs: dict[str, np.ndarray]) -> bool:
+    box = TABS[tab][1]
+    return any(_matches(image, box, refs.get(key)) for key in tab_keys(tab))
+
+
+def icon_visible(
+    image: Image.Image, tab: Tap, tap: Tap, refs: dict[str, np.ndarray]
+) -> bool:
+    return _matches(image, icon_box(tap), refs.get(icon_key(tab, tap)))
