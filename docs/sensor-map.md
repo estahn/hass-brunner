@@ -237,10 +237,11 @@ Archive is rolling 2 h graphs only — no history backfill.
   with the same rows plus **Gesamt** (lifetime). Read: consumption today +
   total, heat today. Values > 999 use German grouping (`1.726 kWh`), handled by
   `Region(thousands=True)`. Boxes stop left of the "kWh" unit, which otherwise
-  runs into the number in this 10 px font. A 10 px `7` is as narrow as a `1`;
-  `ocr.py` now tells them apart by where the bottom stroke sits.
+  runs into the number in this 10 px font. A 10 px `7` is as narrow as a `1`
+  (4 or 5 px wide); `ocr.py` tells them apart by where the bottom stroke sits.
 - `stove_state` German states: `burn_off` ("Stufe 3 - Abbrand"), `burn_out`
-  ("Stufe 4 - Ausbrand" — the natural reload-wood signal).
+  ("Stufe 4 - Ausbrand" — the natural reload-wood signal), `embers`
+  ("Stufe 5 - Glut").
 - The blocking-dialog (`modal`) reference is English-only; a German keypad
   dialog may not be recognised until one is captured and seeded.
 
