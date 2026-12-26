@@ -194,13 +194,14 @@ data API behind them, and no Modbus without the Energiemanager board. So this
 integration reads the screen the way you would:
 
 1. connect to the display over VNC (a small pure-Python client),
-2. tap through to each screen, checking each tab and menu icon first,
-3. capture it and read the numbers at known positions with a bundled digit
-   matcher,
+2. tap through the screens and capture each one, checking each tab and menu icon
+   before tapping it,
+3. release the panel, then read the numbers at known positions in the captures
+   with a bundled digit matcher,
 4. publish them as Home Assistant entities.
 
 > [!NOTE]
-> Reading the screens takes over the panel for a few seconds. It only happens
+> Reading the screens takes over the panel for about 30 seconds. It only happens
 > while the display shows its clock screensaver. If someone is using the panel,
 > the integration waits until the screensaver is back (it learns how long the
 > panel takes to time out), and the entities keep their last values meanwhile.

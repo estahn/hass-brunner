@@ -210,14 +210,14 @@ kein Modbus. Diese Integration liest den Bildschirm daher so, wie Sie es tun
 würden:
 
 1. Verbindung zum Display über VNC (ein kleiner, reiner Python-Client),
-2. Antippen bis zum jeweiligen Bildschirm, wobei jeder Reiter und jedes
-   Menüsymbol vorher geprüft wird,
-3. Bildschirm erfassen und die Zahlen an bekannten Positionen mit einer
-   mitgelieferten Ziffernerkennung lesen,
+2. alle Bildschirme nacheinander antippen und erfassen, wobei jeder Reiter und
+   jedes Menüsymbol vorher geprüft wird,
+3. das Display freigeben und dann die Zahlen an bekannten Positionen der
+   Aufnahmen mit einer mitgelieferten Ziffernerkennung lesen,
 4. als Home-Assistant-Entitäten veröffentlichen.
 
 > [!NOTE]
-> Das Lesen der Bildschirme übernimmt das Display für einige Sekunden. Das
+> Das Lesen der Bildschirme übernimmt das Display für etwa 30 Sekunden. Das
 > passiert nur, während das Display den Uhr-Bildschirmschoner zeigt. Bedient
 > jemand das Display, wartet die Integration, bis der Bildschirmschoner wieder
 > erscheint (sie lernt, wie lange das Display bis dahin braucht). Die Entitäten

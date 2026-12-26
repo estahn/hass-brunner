@@ -163,6 +163,25 @@ Archive is rolling 2 h graphs only — no history backfill.
 ## Poller build — done
 - Exact pixel boxes + polarity per value live in `custom_components/brunner/regions.py`.
 - Navigation macros (tap sequences, one tap per VNC connection) in `reader.py`.
+- A poll captures all screens first (`capture_screens`), returns the panel to
+  Home, then reads the frames (`parse_screens`). Only the screensaver, dialog and
+  landmark checks look at pixels while the panel is occupied; they steer
+  navigation. Debug PNGs are also written after the panel is released.
+- Captures use Hextile (lossless): a whole screen is ~400 kB and takes ~1 s
+  instead of 1.2 MB and 3-4 s Raw, measured over Wi-Fi on 2026-12-26. A poll only
+  fetches the landmark and value boxes (~0.05 s), unless screenshots are saved.
+  Opening a connection takes ~0.5 s.
+- 1 s wait between the taps of a path (0.5 s lost taps on 3 of 9 screens). After
+  the last tap the reader watches on the same connection from 0.3 s on until the
+  landmark matches and two frames in a row agree on every value box, for at most
+  2 s. If the screen isn't confirmed, it retries the full path with fixed waits,
+  twice: the panel was seen dropping the same icon tap two times in a row.
+- Every tab and menu icon is checked right before it is tapped (`buttons.py`), on
+  the same connection and fetching only that button. This includes the shorter
+  paths; the icons look the same on every sub-screen of a tab.
+- Screens are read tab by tab, and the tab isn't tapped again while a confirmed
+  screen of it is showing. `bwp_consumption` is one scroll tap from
+  `bwp_heat_yield` (its `shortcut`).
 - OCR via bundled digit templates (`ocr.py` + `glyphs.npz`), verified live.
 - Default poll cadence 5 min (`const.py`) to minimise local‑display takeover.
 

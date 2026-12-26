@@ -1,8 +1,8 @@
 """Data update coordinator for Brunner Heating.
 
 Strategy (see docs/sensor-map.md): the touchdisplay exposes only pixels over
-VNC, so each poll navigates to the relevant screens, captures the framebuffer,
-and OCRs fixed regions into values.
+VNC, so each poll navigates to the relevant screens and captures them all, then
+releases the panel and OCRs fixed regions of the frames into values.
 
 A poll only runs while the panel shows its clock screensaver, i.e. nobody is
 using it. If someone is, the poll is skipped (entities keep their last values)
@@ -42,7 +42,8 @@ from .reader import (
     ModalPresentError,
     PanelInUseError,
     UnknownLayoutError,
-    read_all,
+    capture_screens,
+    parse_screens,
     screensaver_showing,
 )
 from .screenshots import OUTCOME_OK, OUTCOME_PANEL_IN_USE, RunRecorder
@@ -122,10 +123,10 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
         return values
 
     def _poll(self) -> dict[str, object]:
-        """Blocking poll: navigate each screen, capture and OCR its regions.
+        """Blocking poll: capture every screen, then OCR the frames.
 
         One tap per VNC connection (the display drops taps batched over a single
-        session). Takes over the local panel for the duration, so poll gently.
+        session). Takes over the local panel while capturing, so poll gently.
         """
         if self._ocr is None:
             self._ocr = GlyphOcr.load()
@@ -138,10 +139,10 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
         )
         outcome, error, values = "error", None, None
         try:
-            values = read_all(
-                self._host, self._port, self._ocr, self._enums, on_capture=recorder
-            )
+            captures = capture_screens(self._host, self._port, on_capture=recorder)
+            # The panel is free from here on; the rest works on the frames.
             self._last_touch = time.monotonic()
+            values = parse_screens(captures, self._ocr, self._enums)
             outcome = OUTCOME_OK
             return values
         except PanelInUseError:

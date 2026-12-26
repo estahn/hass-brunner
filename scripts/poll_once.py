@@ -1,60 +1,72 @@
 #!/usr/bin/env python3
-"""Run one full navigation+OCR poll against a live Brunner touchdisplay.
+"""Run one full poll against a live Brunner touchdisplay and time it.
 
-Usage: python scripts/poll_once.py <host> [port] [--dump]
-
-Standalone (no Home Assistant). Runs the integration's own reader, so it
-stops if the panel is in use or its layout isn't known.
---dump saves every captured frame to scratch/.
+Usage: python scripts/poll_once.py <host> [port] [--dump] [--force]
+Standalone (no Home Assistant), using the integration's own reader. Like the
+integration, it only runs while the panel shows its screensaver; --force takes
+over regardless. It stops if the panel's layout isn't known. --dump saves each frame to scratch/; that fetches complete
+frames, so the run takes longer than a normal poll.
 """
 
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 import sys
+import time
 import types
 
-BRUNNER = os.path.join(os.path.dirname(__file__), "..", "custom_components", "brunner")
-
-
-def _load(name: str):
-    """Import a module of the integration without its __init__.py (needs HA)."""
-    if "brunner" not in sys.modules:
-        pkg = types.ModuleType("brunner")
-        pkg.__path__ = [BRUNNER]
-        sys.modules["brunner"] = pkg
-    return importlib.import_module(f"brunner.{name}")
+# Import the package's modules without its __init__.py, which needs Home Assistant.
+_pkg = types.ModuleType("brunner")
+_pkg.__path__ = [
+    os.path.join(os.path.dirname(__file__), "..", "custom_components", "brunner")
+]
+sys.modules["brunner"] = _pkg
+reader = importlib.import_module("brunner.reader")
+ocr = importlib.import_module("brunner.ocr")
+enums = importlib.import_module("brunner.enums")
+vnc = importlib.import_module("brunner.vnc")
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if a != "--dump"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not args:
-        print("usage: poll_once.py <host> [port] [--dump]")
+        print("usage: poll_once.py <host> [port] [--dump] [--force]")
         sys.exit(2)
     host = args[0]
     port = int(args[1]) if len(args) > 1 else 5900
-    reader = _load("reader")
+    logging.basicConfig(level=logging.DEBUG, format="%(message)s")
+    logging.getLogger("PIL").setLevel(logging.INFO)
 
-    def save(label, image):
-        os.makedirs("scratch", exist_ok=True)
-        image.save(f"scratch/poll_{label}.png")
+    start = time.monotonic()
+    frames = []
+
+    def on_capture(label, image):
+        frames.append((label, image))
+        print(f"  {time.monotonic() - start:5.1f} s  {label}")
 
     try:
-        values = reader.read_all(
-            host,
-            port,
-            _load("ocr").GlyphOcr.load(),
-            _load("enums").EnumMatcher.load(),
-            on_capture=save if "--dump" in sys.argv else None,
+        captures = reader.capture_screens(
+            host, port, require_screensaver="--force" not in sys.argv,
+            on_capture=on_capture if "--dump" in sys.argv else None,
         )
     except (
         reader.ModalPresentError,
         reader.PanelInUseError,
         reader.UnknownLayoutError,
-        _load("vnc").BrunnerVncError,
+        vnc.BrunnerVncError,
     ) as err:
         sys.exit(f"not read: {err}")
+    print(f"panel occupied for {time.monotonic() - start:.1f} s")
+    if "--dump" in sys.argv:
+        os.makedirs("scratch", exist_ok=True)
+        for label, image in frames:
+            image.save(f"scratch/poll_{label}.png")
+
+    values = reader.parse_screens(
+        captures, ocr.GlyphOcr.load(), enums.EnumMatcher.load()
+    )
     width = max(len(k) for k in values)
     for k, val in values.items():
         print(f"  {k:<{width}}  {val}")

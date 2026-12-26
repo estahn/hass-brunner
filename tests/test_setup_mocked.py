@@ -46,7 +46,7 @@ async def test_setup_succeeds_while_panel_in_use(
     with (
         patch("custom_components.brunner.screensaver_showing", return_value=False),
         patch(
-            "custom_components.brunner.coordinator.read_all",
+            "custom_components.brunner.coordinator.capture_screens",
             side_effect=PanelInUseError("busy"),
         ),
     ):
@@ -79,7 +79,7 @@ async def test_unknown_layout_makes_entities_unavailable(
     with (
         patch("custom_components.brunner.screensaver_showing", return_value=True),
         patch(
-            "custom_components.brunner.coordinator.read_all",
+            "custom_components.brunner.coordinator.capture_screens",
             side_effect=UnknownLayoutError("tabs"),
         ),
     ):
@@ -98,7 +98,8 @@ async def test_successful_poll_learns_timeout(
     captures = iter([False, False, True])
     with (
         patch("custom_components.brunner.screensaver_showing", return_value=True),
-        patch("custom_components.brunner.coordinator.read_all", return_value=VALUES),
+        patch("custom_components.brunner.coordinator.capture_screens", return_value=[]),
+        patch("custom_components.brunner.coordinator.parse_screens", return_value=VALUES),
         patch(
             "custom_components.brunner.coordinator.screensaver_showing",
             side_effect=lambda *_: next(captures),
@@ -124,7 +125,7 @@ async def _setup_with_language(hass: HomeAssistant, language: str) -> None:
     with (
         patch("custom_components.brunner.screensaver_showing", return_value=False),
         patch(
-            "custom_components.brunner.coordinator.read_all",
+            "custom_components.brunner.coordinator.capture_screens",
             side_effect=PanelInUseError("busy"),
         ),
     ):

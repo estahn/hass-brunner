@@ -432,7 +432,42 @@ def _load_reader():
     return importlib.import_module("brunner_pkg_test.reader")
 
 
-def test_read_all_hands_every_capture_to_on_capture(monkeypatch):
+def _overview_frame(boxes=None):
+    from types import SimpleNamespace
+
+    im = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    return SimpleNamespace(width=im.width, height=im.height, rgb=im.tobytes())
+
+
+def _fake_vnc(tap=lambda *a, **k: None, capture=_overview_frame):
+    """A stand-in for vnc.BrunnerVnc: one connection, given behaviour."""
+
+    class _Vnc:
+        def __init__(self, host, port):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def tap(self, x, y, settle=1.0):
+            tap("h", 0, x, y, settle=settle)
+
+        def capture(self, boxes=None):
+            return capture(boxes)
+
+    return _Vnc
+
+
+def _tap_unchecked(panel, vnc, tap, tab, name, settle):
+    """For tests where one frame stands in for every screen."""
+    vnc.tap(*tap, settle=settle)
+    return True
+
+
+def test_capture_screens_hands_every_capture_to_on_capture(monkeypatch):
     reader = _load_reader()
     saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
     ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
@@ -442,19 +477,21 @@ def test_read_all_hands_every_capture_to_on_capture(monkeypatch):
         def __init__(self, im):
             self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
 
-    monkeypatch.setattr(reader, "capture_once", lambda h, p: _Frame(next(frames)))
+    monkeypatch.setattr(reader, "capture_once", lambda h, p, boxes=None: _Frame(next(frames)))
     monkeypatch.setattr(reader, "tap_once", lambda *a, **k: None)
+    monkeypatch.setattr(reader, "BrunnerVnc", _fake_vnc())
+    monkeypatch.setattr(reader, "_tap_checked", _tap_unchecked)
     Screen = reader.Screen
     screens = (Screen(name="nolandmark", taps=(), regions=(), landmark=None),)
     seen = []
-    reader.read_all(
-        "h", 0, ocr=None, screens=screens, enum_screens=(),
+    reader.capture_screens(
+        "h", 0, screens=screens,
         on_capture=lambda label, im: seen.append(label),
     )
-    assert seen == ["screensaver", "dialog_check_1", "home_menu", "nolandmark", "home_menu"]
+    assert seen == ["screensaver", "dialog_check_1", "nolandmark"]
 
 
-def test_read_all_labels_navigation_retry(monkeypatch):
+def test_capture_screens_labels_navigation_retry(monkeypatch):
     reader = _load_reader()
     saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
     ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
@@ -464,20 +501,369 @@ def test_read_all_labels_navigation_retry(monkeypatch):
         def __init__(self, im):
             self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
 
-    monkeypatch.setattr(reader, "capture_once", lambda h, p: _Frame(next(frames)))
+    monkeypatch.setattr(reader, "capture_once", lambda h, p, boxes=None: _Frame(next(frames)))
     monkeypatch.setattr(reader, "tap_once", lambda *a, **k: None)
     # A landmark that never matches forces the one retry.
     monkeypatch.setattr(reader, "load_landmarks", lambda: {"lost": object()})
     monkeypatch.setattr(reader, "landmark_matches", lambda *a, **k: False)
-    screens = (reader.Screen(name="lost", taps=(), landmark=(0, 0, 1, 1)),)
+    monkeypatch.setattr(reader, "_wait_for_screen", lambda *a, **k: (ui, False))
+    monkeypatch.setattr(reader, "_tap_checked", _tap_unchecked)
+    monkeypatch.setattr(reader, "BrunnerVnc", _fake_vnc())
+    screens = (reader.Screen(name="lost", taps=((1, 1),), landmark=(0, 0, 1, 1)),)
     seen = []
-    reader.read_all(
-        "h", 0, ocr=None, screens=screens, enum_screens=(),
+    reader.capture_screens(
+        "h", 0, settle=0, screens=screens,
         on_capture=lambda label, im: seen.append(label),
     )
+    assert seen == ["screensaver", "dialog_check_1", "lost", "lost_retry", "lost_retry2"]
+
+
+def test_all_screens_are_captured_before_any_ocr(monkeypatch):
+    """The panel is only needed for the captures: OCR runs after it's released."""
+    reader = _load_reader()
+    saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
+    ui = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    frames = iter([saver] + [ui] * 50)
+    events = []
+
+    class _Frame:
+        def __init__(self, im):
+            self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
+
+    def capture(host, port, boxes=None):
+        events.append("panel")
+        return _Frame(next(frames))
+
+    class _Ocr:
+        def has_degree_sign(self, *args):
+            return False
+
+        def read_number(self, *args):
+            events.append("ocr")
+            return 2.0
+
+    class _Enums:
+        def match(self, *args):
+            events.append("ocr")
+            return "heating"
+
+    monkeypatch.setattr(reader, "capture_once", capture)
+    monkeypatch.setattr(reader, "tap_once", lambda *a, **k: events.append("panel"))
+    monkeypatch.setattr(reader, "load_landmarks", dict)  # no refs: all confirmed
+    monkeypatch.setattr(reader, "_tap_checked", _tap_unchecked)
+    monkeypatch.setattr(reader, "BrunnerVnc", _fake_vnc())
+    captures = reader.capture_screens("h", 0)
+    assert "ocr" not in events
+    assert [c.screen for c in captures] == list(reader.SCREENS + reader.ENUM_SCREENS)
+
+    events.clear()
+    values = reader.parse_screens(captures, _Ocr(), _Enums())
+    assert set(events) == {"ocr"}
+    assert values["outdoor_temp"] == 2.0
+    assert values["stove_state"] == values["bwp_status"] == "heating"
+    assert values["bwp_running"] is True
+    assert values["stove_pump"] is True
+
+
+def test_parse_screens_reads_real_frame_and_skips_unconfirmed():
+    reader = _load_reader()
+    image = Image.open(os.path.join(_SCREENS, "system-overview.png")).convert("RGB")
+    screen = next(s for s in reader.SCREENS if s.name == "system_overview")
+    glyphs, matcher = ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher({})
+
+    values = reader.parse_screens([reader.Capture(screen, image, True)], glyphs, matcher)
+    region = next(r for r in screen.regions if r.key == "buffer_top_temp")
+    assert values["buffer_top_temp"] is not None
+    assert values["buffer_top_temp"] == glyphs.read_number(image, region.box, region.invert)
+
+    values = reader.parse_screens([reader.Capture(screen, image, False)], glyphs, matcher)
+    assert all(values[r.key] is None for r in screen.regions)
+
+
+def test_run_recorder_writes_nothing_until_finish(tmp_path):
+    rec = screenshots.RunRecorder(str(tmp_path), 5)
+    rec("screensaver", _img())
+    assert list(tmp_path.iterdir()) == []
+    rec.finish("vnc_error", error="connection closed")  # failed polls keep frames
+    (run,) = tmp_path.iterdir()
+    assert (run / "01_screensaver.png").exists()
+
+
+def test_vnc_capture_converts_bgra_to_rgb():
+    import struct
+
+    vnc = _load("brunner_vnc_test", os.path.join(_BRUNNER, "vnc.py"))
+    client = vnc.BrunnerVnc("h")
+    client.width, client.height = 2, 1
+    reply = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, 2, 1, 0)
+    reply += bytes([3, 2, 1, 0, 6, 5, 4, 0])  # two BGRA pixels
+
+    class _Sock:
+        def __init__(self):
+            self.data = reply
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, n):
+            out, self.data = self.data[:n], self.data[n:]
+            return out
+
+    client._sock = _Sock()
+    assert client.capture().rgb == bytes([1, 2, 3, 4, 5, 6])
+
+
+# --- Adaptive waits, against a simulated panel with a fake clock --------------
+
+
+class _FakePanel:
+    """Heat yield -> scroll -> consumption, each drawn ``delay`` s after a tap.
+
+    ``partial`` seconds before a screen is complete, its value boxes are blank.
+    """
+
+    SCROLL = (48, 398)
+    OPEN_YIELD = (497, 398)
+
+    def __init__(self, reader, monkeypatch, delay, partial=0.0, drop=()):
+        import types
+
+        self.now = 0.0
+        self.delay, self.partial, self.drop = delay, partial, set(drop)
+        self.taps = []
+        self.requested = []
+        self.page = self.drawn = "other"
+        self.ready = 0.0
+        self.shots = {
+            "eos": "brunner-eos.png",
+            "other": "system-overview.png",
+            "yield": "bwp-heat-yield-de.png",
+            "consumption": "bwp-consumption-de.png",
+        }
+        self.shots = {
+            k: Image.open(os.path.join(_SCREENS, v)).convert("RGB")
+            for k, v in self.shots.items()
+        }
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(reader, "time", clock)
+        monkeypatch.setattr(reader, "tap_once", self.tap)
+        monkeypatch.setattr(reader, "capture_once", self.capture)
+        monkeypatch.setattr(
+            reader, "BrunnerVnc", _fake_vnc(self.tap, lambda boxes: self.capture("h", 0, boxes))
+        )
+        self.screens = tuple(
+            s for s in reader.SCREENS if s.name in ("bwp_heat_yield", "bwp_consumption")
+        )
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def tap(self, host, port, x, y, settle=1.0):
+        self.taps.append((x, y))
+        if len(self.taps) not in self.drop:
+            self.drawn = self._visible()
+            if (x, y) == self.OPEN_YIELD:
+                self.page = "yield"
+            elif (x, y) == self.SCROLL and self.page == "yield":
+                self.page = "consumption"
+            elif (x, y) == TAB_EOS:
+                self.page = "eos"
+            elif (x, y) in (TAB_HEIZUNG, TAB_BWP):
+                self.page = "other"
+            self.ready = self.now + self.delay
+        self.now += settle
+
+    def _visible(self):
+        return self.page if self.now >= self.ready else self.drawn
+
+    def capture(self, host, port, boxes=None):
+        import types
+
+        self.now += 0.05
+        self.requested.append(boxes)
+        image = self.shots[self._visible()].copy()
+        if self.now < self.ready + self.partial:
+            image.paste((255, 255, 255), (100, 100, 640, 440))  # labels only
+        if boxes:  # like the real client: nothing outside the boxes
+            part = Image.new("RGB", image.size)
+            for box in boxes:
+                part.paste(image.crop(box), box[:2])
+            image = part
+        return types.SimpleNamespace(width=640, height=480, rgb=image.tobytes())
+
+    def run(self, reader):
+        seen = []
+        captures = reader.capture_screens(
+            "h", 0, screens=self.screens, require_screensaver=False,
+            on_capture=lambda label, im: seen.append(label),
+        )
+        values = reader.parse_screens(
+            captures, ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher({})
+        )
+        nav = [t for t in self.taps[2:-2]]  # without the Home taps at either end
+        return seen[1:], values, nav
+
+
+_ENERGY = {"bwp_heat_today": 57.6, "bwp_energy_today": 17.9, "bwp_energy_total": 866}
+
+
+def _energy(values):
+    return {k: values[k] for k in _ENERGY}
+
+
+def test_fast_panel_is_read_early_and_consumption_scrolls_on(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1)
+    seen, values, nav = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_consumption"]
+    assert _energy(values) == _ENERGY
+    assert nav == [*panel.screens[0].taps, panel.SCROLL]
+    # Home taps 1.6 s, two in-between taps 2.0 s; well under 1 s per screen.
+    # Each of the 8 taps may add 0.05 s for looking at its button first.
+    assert panel.now < 1.6 + 2.0 + 2 * 0.7 + 8 * 0.05
+
+
+def test_half_drawn_screen_is_not_read(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, partial=0.4)
+    seen, values, _ = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_consumption"]
+    assert _energy(values) == _ENERGY
+
+
+def test_lost_tap_falls_back_to_full_path(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, drop={6})  # the scroll tap
+    seen, values, nav = panel.run(reader)
+    assert seen == ["bwp_heat_yield", "bwp_consumption", "bwp_consumption_retry"]
+    assert _energy(values) == _ENERGY
+    assert nav == [*panel.screens[0].taps, panel.SCROLL, *panel.screens[1].taps]
+
+
+def test_shortcut_not_used_when_previous_screen_unconfirmed(monkeypatch):
+    reader = _load_reader()
+    # All attempts to open heat yield are lost, so scrolling on would be wrong.
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, drop={5, 8, 11})
+    seen, values, nav = panel.run(reader)
     assert seen == [
-        "screensaver", "dialog_check_1", "home_menu", "lost", "lost_retry", "home_menu",
+        "bwp_heat_yield", "bwp_heat_yield_retry", "bwp_heat_yield_retry2",
+        "bwp_consumption",
     ]
+    assert values["bwp_heat_today"] is None
+    assert values["bwp_energy_today"] == 17.9
+    assert nav[9:] == list(panel.screens[1].taps)
+
+
+def test_tap_dropped_twice_in_a_row_is_recovered(monkeypatch):
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1, drop={5, 8})
+    _, values, _ = panel.run(reader)
+    assert _energy(values) == _ENERGY
+
+
+def test_tab_is_not_tapped_again_on_the_same_tab():
+    reader = _load_reader()
+    by_name = {s.name: s for s in reader.SCREENS + reader.ENUM_SCREENS}
+    path = lambda a, b: reader._taps_from(by_name[a], by_name[b])  # noqa: E731
+    assert path("hot_water", "fireplace") == by_name["fireplace"].taps[1:]
+    assert path("bwp_sensors", "bwp_status") == by_name["bwp_status"].taps[1:]
+    assert path("eos_stove", "system_overview") == by_name["system_overview"].taps
+    assert path("bwp_heat_yield", "bwp_consumption") == (_FakePanel.SCROLL,)
+    # Every path ends in at least one tap, so there is always something to watch.
+    order = reader.SCREENS + reader.ENUM_SCREENS
+    assert all(reader._taps_from(a, b) for a, b in zip(order, order[1:], strict=False))
+
+
+def test_vnc_decodes_hextile():
+    import struct
+
+    vnc = _load("brunner_vnc_test", os.path.join(_BRUNNER, "vnc.py"))
+    client = vnc.BrunnerVnc("h")
+    client.width, client.height = 34, 2  # tiles of 16, 16 and 2 pixels
+    bg, fg, other = bytes([3, 2, 1, 0]), bytes([6, 5, 4, 0]), bytes([9, 8, 7, 0])
+    tiles = (
+        bytes([2 | 4 | 8]) + bg + fg + bytes([1, 0x10, 0x20])  # 3x1 fg at (1, 0)
+        + bytes([8 | 16, 1]) + other + bytes([0x01, 0x00])  # keeps bg; 1x1 at (0, 1)
+        + bytes([1]) + fg * 4  # raw
+    )
+    reply = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, 34, 2, 5) + tiles
+
+    class _Sock:
+        data = reply
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, n):
+            out, self.data = self.data[:7], self.data[7:]  # arrives in small pieces
+            return out
+
+    client._sock = _Sock()
+    rgb = client.capture().rgb
+    b, f, o = bytes([1, 2, 3]), bytes([4, 5, 6]), bytes([7, 8, 9])
+    assert rgb == b + f * 3 + b * 12 + b * 16 + f * 2 + b * 16 + o + b * 15 + f * 2
+
+
+def test_partial_frames_read_the_same_values(monkeypatch):
+    """Without a screenshot hook only the boxes that get read are fetched."""
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1)
+    captures = reader.capture_screens(
+        "h", 0, screens=panel.screens, require_screensaver=False
+    )
+    assert panel.requested.count(None) == 1  # the dialog check, once per poll
+    assert all(c.confirmed for c in captures)
+    values = reader.parse_screens(
+        captures, ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher({})
+    )
+    assert _energy(values) == _ENERGY
+
+    panel = _FakePanel(reader, monkeypatch, delay=0.1)
+    panel.run(reader)  # with a hook: complete frames, except to check buttons
+    button_boxes = [b for b in panel.requested if b is not None]
+    assert panel.requested.count(None) >= 5  # dialog check, 2 per screen
+    assert all(len(b) == 2 for b in button_boxes)
+
+
+def test_vnc_partial_capture_waits_for_every_box():
+    import struct
+
+    vnc = _load("brunner_vnc_test", os.path.join(_BRUNNER, "vnc.py"))
+    client = vnc.BrunnerVnc("h")
+    client.width, client.height = 4, 1
+
+    def update(x, pixel):
+        head = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", x, 0, 1, 1, 0)
+        return head + pixel
+
+    class _Sock:
+        data = update(0, bytes([3, 2, 1, 0])) + update(3, bytes([6, 5, 4, 0]))
+        sent = b""
+
+        def sendall(self, data):
+            self.sent += data
+
+        def recv(self, n):
+            out, self.data = self.data[:n], self.data[n:]
+            return out
+
+    client._sock = sock = _Sock()
+    # Two boxes answered by two updates; overlapping boxes mustn't hang either.
+    frame = client.capture([(0, 0, 1, 1), (3, 0, 4, 1), (3, 0, 4, 1)])
+    assert frame.rgb == bytes([1, 2, 3, 0, 0, 0, 0, 0, 0, 4, 5, 6])
+    assert sock.sent[:10] == struct.pack(">BBHHHH", 3, 0, 0, 0, 1, 1)
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        self.now += 0.01
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
 
 
 # --- Buttons are checked before they are tapped ------------------------------
@@ -494,7 +880,7 @@ def _shot(name):
     return Image.open(os.path.join(_SCREENS, name)).convert("RGB")
 
 
-class _FakePanel:
+class _TabPanel:
     """Shows the tab last tapped, passed through ``alter``; records all taps."""
 
     def __init__(self, reader, monkeypatch, alter=lambda im: im, drop=()):
@@ -502,7 +888,14 @@ class _FakePanel:
         self._alter, self._drop = alter, set(drop)
         monkeypatch.setattr(reader, "capture_once", self._capture)
         monkeypatch.setattr(reader, "tap_once", self._tap)
-        monkeypatch.setattr(reader.time, "sleep", lambda s: None)
+        monkeypatch.setattr(reader, "BrunnerVnc", _fake_vnc(self._send_tap, self._send_frame))
+        monkeypatch.setattr(reader, "time", _FakeClock())
+
+    def _send_tap(self, *args, **kwargs):
+        self._tap(*args, **kwargs)
+
+    def _send_frame(self, boxes):
+        return self._capture("h", 0, boxes)
 
     def _tap(self, host, port, x, y, settle=0):
         self.taps.append((x, y))
@@ -511,7 +904,7 @@ class _FakePanel:
         elif len(self.taps) not in self._drop and (x, y) in _HOME_SHOTS:
             self.tab = (x, y)
 
-    def _capture(self, host, port):
+    def _capture(self, host, port, boxes=None):
         from types import SimpleNamespace
 
         im = (
@@ -540,9 +933,9 @@ def _other_tabs(im):
 @pytest.mark.parametrize("alter", [_invert, _dim, _other_tabs])
 def test_unknown_layout_is_never_tapped(monkeypatch, alter):
     reader = _load_reader()
-    panel = _FakePanel(reader, monkeypatch, alter)
+    panel = _TabPanel(reader, monkeypatch, alter)
     with pytest.raises(reader.UnknownLayoutError):
-        reader.read_all("h", 0, ocr=None)
+        reader.capture_screens("h", 0)
     assert panel.taps == [_WAKE_TAP]
 
 
@@ -554,33 +947,52 @@ def test_moved_menu_icon_is_not_tapped(monkeypatch):
         return im
 
     reader = _load_reader()
-    panel = _FakePanel(reader, monkeypatch, alter)
+    panel = _TabPanel(reader, monkeypatch, alter)
     screens = tuple(s for s in regions.SCREENS if s.name in ("hot_water", "fireplace"))
-    values = reader.read_all("h", 0, ocr=None, screens=screens, enum_screens=())
+    captures = reader.capture_screens("h", 0, screens=screens)
     assert (440, 45) not in panel.taps
     assert (199, 45) in panel.taps  # icons that are in place still work
+    hot_water = next(c for c in captures if c.screen.name == "hot_water")
+    assert not hot_water.confirmed
+    values = reader.parse_screens([hot_water], ocr=None, enum_matcher=None)
     assert values["dhw_set_temp"] is None
 
 
 def test_dropped_tab_tap_is_retried_without_tapping_the_wrong_menu(monkeypatch):
     reader = _load_reader()
     # Taps: wake, EOS, Home, then Heizung (dropped), Heizung again, icon.
-    panel = _FakePanel(reader, monkeypatch, drop=(4,))
+    panel = _TabPanel(reader, monkeypatch, drop=(4,))
     screens = (reader.Screen("x", taps=(TAB_HEIZUNG, (440, 45)), landmark=None),)
-    reader.read_all("h", 0, ocr=None, screens=screens, enum_screens=())
+    reader.capture_screens("h", 0, screens=screens)
     assert panel.taps[3:6] == [TAB_HEIZUNG, TAB_HEIZUNG, (440, 45)]
+
+
+def test_dropped_tab_tap_on_shorter_path_never_taps_a_wrong_icon(monkeypatch):
+    """Going from the Heizung to the BWP tab: its icons differ from Heizung's."""
+    reader = _load_reader()
+    # wake, EOS, Home, Heizung, Water icon, then BWP (dropped), BWP again, icon.
+    panel = _TabPanel(reader, monkeypatch, drop=(6,))
+    screens = (
+        reader.Screen("a", taps=(TAB_HEIZUNG, (440, 45))),
+        reader.Screen("b", taps=(TAB_BWP, (118, 45))),
+    )
+    reader.capture_screens("h", 0, screens=screens)
+    assert panel.taps[3:8] == [TAB_HEIZUNG, (440, 45), TAB_BWP, TAB_BWP, (118, 45)]
 
 
 def test_known_layout_taps_every_screen(monkeypatch):
     reader = _load_reader()
-    panel = _FakePanel(reader, monkeypatch)
+    panel = _TabPanel(reader, monkeypatch)
     screens = tuple(
         reader.Screen(s.name, taps=s.taps)
         for s in regions.SCREENS + regions.ENUM_SCREENS
     )
-    reader.read_all("h", 0, ocr=None, screens=screens, enum_screens=())
+    reader.capture_screens("h", 0, screens=screens)
     home = [TAB_EOS, (40, 45)]
-    expected = [_WAKE_TAP, *home, *(t for s in screens for t in s.taps), *home]
+    nav = list(screens[0].taps)
+    for previous, screen in zip(screens, screens[1:], strict=False):
+        nav += reader._taps_from(previous, screen)
+    expected = [_WAKE_TAP, *home, *nav, *home]
     assert panel.taps == expected
 
 
@@ -598,7 +1010,6 @@ def test_tabs_recognised_on_every_screen(screenshot):
 
 
 # --- Dark design (Touchdisplay 2.0), other units -----------------------------
-_ALL_SCREENS = {s.name: s for s in regions.SCREENS + regions.ENUM_SCREENS}
 
 
 @pytest.mark.parametrize(
@@ -627,7 +1038,10 @@ class _MappedPanel:
         self.ignore, self.taps, self.connecting = ignore, [], 0
         monkeypatch.setattr(reader, "capture_once", self._capture)
         monkeypatch.setattr(reader, "tap_once", self._tap)
-        monkeypatch.setattr(reader.time, "sleep", lambda s: None)
+        monkeypatch.setattr(
+            reader, "BrunnerVnc", _fake_vnc(self._tap, lambda boxes: self._capture("h", 0))
+        )
+        monkeypatch.setattr(reader, "time", _FakeClock())
 
     def _tap(self, host, port, x, y, settle=0):
         self.taps.append((self.tab, (x, y)))
@@ -645,14 +1059,16 @@ class _MappedPanel:
             else:
                 self.shot = self.screens.get((self.tab, cell), self.homes[self.tab])
 
-    def _capture(self, host, port):
+    def _capture(self, host, port, boxes=None):
         from types import SimpleNamespace
 
         im = _shot(self.shot if self.awake else "screensaver-analog.png")
         return SimpleNamespace(width=im.width, height=im.height, rgb=im.tobytes())
 
 
-def _read_mapped(monkeypatch, overview, stove_cell, settings_cell, **kwargs):
+def _read_mapped(
+    monkeypatch, overview, stove_cell, settings_cell, on_capture=None, **kwargs
+):
     reader = _load_reader()
     panel = _MappedPanel(
         reader,
@@ -669,8 +1085,9 @@ def _read_mapped(monkeypatch, overview, stove_cell, settings_cell, **kwargs):
         settings={TAB_EOS: 4, TAB_HEIZUNG: settings_cell, TAB_BWP: 6},
         **kwargs,
     )
-    values = reader.read_all(
-        "h", 0, ocr=ocr.GlyphOcr.load(_GLYPHS), enum_matcher=enums.EnumMatcher.load()
+    captures = reader.capture_screens("h", 0, on_capture=on_capture)
+    values = reader.parse_screens(
+        captures, ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher.load()
     )
     return panel, values
 
@@ -708,11 +1125,13 @@ _DARK_COMMON = {
 }
 
 
+@pytest.mark.parametrize("on_capture", [None, lambda label, im: None])
 @pytest.mark.parametrize("ignore", [0, 1])
-def test_dark_design_with_solar(monkeypatch, ignore):
-    """Issue #9. ``ignore``: the panel loses a tab tap, as it did there."""
+def test_dark_design_with_solar(monkeypatch, ignore, on_capture):
+    """Issue #9. ``ignore``: the panel loses a tab tap, as it did there.
+    With ``on_capture`` complete frames are read, without it only parts of them."""
     panel, values = _read_mapped(
-        monkeypatch, "dark-system-overview-de.png", 2, 6, ignore=ignore
+        monkeypatch, "dark-system-overview-de.png", 2, 6, on_capture, ignore=ignore
     )
     assert values == {
         **_DARK_COMMON,
@@ -750,24 +1169,25 @@ def test_waits_while_the_panel_is_connecting(monkeypatch):
     from types import SimpleNamespace
 
     reader = _load_reader()
-    buttons = reader.load_buttons()
     frames = iter(
         [_shot("dark-system-overview-connecting-de.png")] * 2
         + [_shot("dark-system-overview-de.png"), _shot("dark-bwp-status-de.png")]
     )
     log = []
 
-    def capture(host, port):
+    def capture(boxes):
         im = next(frames)
         log.append("connecting" if theme.is_connecting(im) else "ready")
         return SimpleNamespace(width=im.width, height=im.height, rgb=im.tobytes())
 
-    monkeypatch.setattr(reader, "capture_once", capture)
-    monkeypatch.setattr(reader, "tap_once", lambda *a, **k: log.append("tap"))
-    monkeypatch.setattr(reader.time, "sleep", lambda s: None)
-    start = _shot("dark-system-overview-connecting-de.png")
-    reader._tap_tab("h", 0, TAB_BWP, start, buttons, "x", 0)
-    assert log == ["connecting", "connecting", "ready", "tap", "ready"]
+    monkeypatch.setattr(
+        reader, "BrunnerVnc", _fake_vnc(lambda *a, **k: log.append("tap"), capture)
+    )
+    monkeypatch.setattr(reader, "time", _FakeClock())
+    panel = reader._Panel("h", 0, blank=(0, 0, 0))
+    # The tab, then its Status icon: that one is looked for in the BWP menu.
+    assert reader._tap_path(panel, (TAB_BWP, (360, 45)), TAB_BWP, "x", 0)
+    assert log == ["connecting", "connecting", "ready", "tap", "ready", "tap"]
 
 
 def test_dark_german_dialog_is_dismissed_before_navigating(monkeypatch):
@@ -778,7 +1198,7 @@ def test_dark_german_dialog_is_dismissed_before_navigating(monkeypatch):
         screens={}, settings={},
     )
     with pytest.raises(reader.ModalPresentError):
-        reader.read_all("h", 0, ocr=None)
+        reader.capture_screens("h", 0)
     assert [tap for _, tap in panel.taps] == [_WAKE_TAP, (410, 412)]  # only "esc"
 
 
@@ -788,12 +1208,18 @@ def test_screen_behind_a_dialog_is_not_confirmed(monkeypatch):
     reader = _load_reader()
     im = _shot("dark-modal-pin-de.png")
     frame = SimpleNamespace(width=im.width, height=im.height, rgb=im.tobytes())
-    monkeypatch.setattr(reader, "capture_once", lambda h, p: frame)
-    screen = _ALL_SCREENS["system_overview"]
-    _, confirmed = reader._navigate_and_capture(
-        "h", 0, (), 0, screen.landmark, reader.load_landmarks(), screen.name, im, {}
+    monkeypatch.setattr(reader, "capture_once", lambda h, p, boxes=None: frame)
+    monkeypatch.setattr(reader, "BrunnerVnc", _fake_vnc(capture=lambda boxes: frame))
+    monkeypatch.setattr(reader, "_tap_checked", _tap_unchecked)
+    monkeypatch.setattr(reader, "time", _FakeClock())
+    screen = reader.SCREENS[[s.name for s in reader.SCREENS].index("system_overview")]
+    panel = reader._Panel("h", 0, blank=(0, 0, 0))
+    # The landmark alone would match: the dialog only dims the screen.
+    assert any(
+        reader.landmark_matches(reader.as_light(im), screen.landmark, ref)
+        for ref in reader._landmark_refs(panel.landmarks, screen.name)
     )
-    assert confirmed is False
+    assert reader._navigate_and_capture(panel, screen, screen.taps)[1] is False
 
 
 def test_dialog_not_seen_on_other_screens():
@@ -803,3 +1229,18 @@ def test_dialog_not_seen_on_other_screens():
     assert sorted(f for f in shots if reader._modal_present(_shot(f), landmarks)) == [
         "dark-modal-pin-de.png", "modal-pin.png",
     ]
+
+
+@pytest.mark.parametrize("blank", [(0, 0, 0), (255, 255, 255)])
+def test_unfetched_parts_never_look_like_a_button(blank):
+    """A partial frame is blank where nothing was fetched; that mustn't be tapped."""
+    reader = _load_reader()
+    empty = Image.new("RGB", (640, 480), blank)
+    refs = reader.load_buttons()
+    assert theme.is_dark(empty) is (blank == (0, 0, 0))
+    for tab in reader.TABS:
+        assert not reader.tab_visible(empty, tab, refs)
+        assert reader.find_icon(empty, tab, (40, 45), refs) is None
+    for screen in reader.SCREENS + reader.ENUM_SCREENS:
+        if reader.is_icon(screen.taps[1]):
+            assert reader.find_icon(empty, screen.taps[0], screen.taps[1], refs) is None

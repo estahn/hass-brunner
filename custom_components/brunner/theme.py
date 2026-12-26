@@ -19,7 +19,7 @@ _DARK_MEDIAN = 90
 
 # The clock in the bottom bar is replaced by an orange "Verbindungsaufbau"
 # (connecting) bar while the display loads a unit. It ignores tab taps meanwhile.
-_CONNECTING_BOX = (410, 458, 480, 470)
+CONNECTING_BOX = (410, 458, 480, 470)
 
 
 def is_dark(image: Image.Image) -> bool:
@@ -33,6 +33,6 @@ def as_light(image: Image.Image) -> Image.Image:
 
 def is_connecting(image: Image.Image) -> bool:
     """True while the display shows its orange "connecting" bar."""
-    crop = np.asarray(image.crop(_CONNECTING_BOX).convert("RGB"), dtype=np.uint8)
+    crop = np.asarray(image.crop(CONNECTING_BOX).convert("RGB"), dtype=np.uint8)
     red, green, blue = np.median(crop.reshape(-1, 3), axis=0)
     return bool(red > 180 and 90 < green < 190 and blue < 70)

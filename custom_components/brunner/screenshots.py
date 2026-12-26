@@ -5,7 +5,7 @@ named after its start time (``YYYYmmdd-HHMMSS``) under the base directory,
 holding one PNG per capture, numbered in capture order, and a ``run.json`` with
 the outcome and the values read. Only the newest ``retention`` run folders are
 kept. Runs that stop at once because someone is using the panel only record a
-single screensaver frame and come every minute, so their folders are dropped.
+single screensaver frame and come every minute, so they are not saved.
 
 No package-relative imports, so tests can load it standalone.
 """
@@ -35,7 +35,8 @@ class RunRecorder:
     """Saves one poll's captures into its own folder.
 
     Call the recorder with ``(label, image)`` for each capture, then
-    :meth:`finish`. Saving never raises: a full disk or a permissions problem
+    :meth:`finish`. Frames are only kept in memory until then, so encoding and
+    writing PNGs doesn't prolong the time a poll occupies the panel. Saving never raises: a full disk or a permissions problem
     is logged and the poll carries on.
     """
 
@@ -44,7 +45,7 @@ class RunRecorder:
         self.retention = max(1, int(retention))
         self.started = now or datetime.now()
         self.run_dir: str | None = None
-        self._seq = 0
+        self._frames: list[tuple[str, Image.Image]] = []
         self._files: list[str] = []
         self._broken = False
 
@@ -68,17 +69,18 @@ class RunRecorder:
         return path
 
     def __call__(self, label: str, image: Image.Image) -> None:
-        run_dir = self._ensure_dir()
-        if run_dir is None:
-            return
-        self._seq += 1
-        name = f"{self._seq:02d}_{_SAFE_LABEL_RE.sub('_', label)}.png"
-        try:
-            image.save(os.path.join(run_dir, name))
-        except OSError as err:
-            _LOGGER.warning("Brunner: cannot save screenshot %s: %s", name, err)
-            return
-        self._files.append(name)
+        self._frames.append((label, image))
+
+    def _write_frames(self, run_dir: str) -> None:
+        for seq, (label, image) in enumerate(self._frames, start=1):
+            name = f"{seq:02d}_{_SAFE_LABEL_RE.sub('_', label)}.png"
+            try:
+                image.save(os.path.join(run_dir, name))
+            except OSError as err:
+                _LOGGER.warning("Brunner: cannot save screenshot %s: %s", name, err)
+                continue
+            self._files.append(name)
+        self._frames.clear()
 
     def finish(
         self,
@@ -87,15 +89,14 @@ class RunRecorder:
         error: str | None = None,
         now: datetime | None = None,
     ) -> None:
-        """Write run.json (or drop a panel-in-use run), then prune old runs."""
+        """Write the PNGs and run.json (nothing if panel-in-use), then prune."""
         if outcome == OUTCOME_PANEL_IN_USE:
-            if self.run_dir is not None:
-                shutil.rmtree(self.run_dir, ignore_errors=True)
-                self.run_dir = None
+            self._frames.clear()
             return
         run_dir = self._ensure_dir()
         if run_dir is None:
             return
+        self._write_frames(run_dir)
         summary = {
             "started": self.started.isoformat(timespec="seconds"),
             "finished": (now or datetime.now()).isoformat(timespec="seconds"),
