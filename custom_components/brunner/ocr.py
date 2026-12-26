@@ -51,10 +51,11 @@ class GlyphOcr:
     """Reads numeric strings from screen regions using bundled templates."""
 
     def __init__(self, templates: dict[str, np.ndarray]) -> None:
-        # templates: char -> float32 [GLYPH_H, GLYPH_W] in [0,1]
-        self._chars = list(templates.keys())
+        # templates: char -> float32 [GLYPH_H, GLYPH_W] in [0,1]. A digit that looks
+        # different in another weight or size has extra ones, as "<char>@<variant>".
+        self._chars = [key[0] for key in templates]
         self._stack = (
-            np.stack([templates[c] for c in self._chars]) if templates else None
+            np.stack(list(templates.values())) if templates else None
         )
 
     @classmethod
@@ -87,8 +88,8 @@ class GlyphOcr:
         """Return the first whitespace-delimited number token in ``box``.
 
         Values are rendered as ``<number> <unit>`` (e.g. ``43 °C``), so the
-        unit is dropped by splitting glyphs into words on wide gaps and keeping
-        the first word that contains a digit.
+        unit is dropped by splitting glyphs into words and keeping the first
+        word that contains a digit.
         """
         binary = self._binarise(image.crop(box), invert)
         glyphs = _segment(binary)
@@ -97,7 +98,13 @@ class GlyphOcr:
         # Reference glyph height = tallest glyph (the digits); decimals/minus are
         # judged small relative to it, independent of box padding or font size.
         ref_h = max(g.bitmap.shape[0] for g in glyphs)
-        gap_limit = max(4.0, ref_h * 0.6)
+        # The gap alone can't end the number: "1 7" in "17" is as far apart as the
+        # "7" and "l" in "17 l/min". But every unit starts with a letter (k, l, b)
+        # that is taller than the digits, or with a degree sign.
+        first = next(g for g in glyphs if g.bitmap.shape[0] >= ref_h * 0.7)
+        digit_h = first.bitmap.shape[0]
+        gap_limit = max(4.0, digit_h * 0.9)
+        unit_gap = digit_h * 0.3
         current: list[str] = []
         prev_x1: int | None = None
 
@@ -114,12 +121,16 @@ class GlyphOcr:
                 current = []
                 prev_x1 = g.x1
                 continue
-            if prev_x1 is not None and (g.x0 - prev_x1) > gap_limit:
+            gap = g.x0 - prev_x1 if prev_x1 is not None else 0
+            starts_unit = g.y0 < first.y0 and g.bitmap.shape[0] > digit_h
+            if gap > gap_limit or (gap >= unit_gap and starts_unit):
                 done = flush()
                 if done is not None:
                     return done
                 current = []
-            current.append(self._classify(g, ref_h))
+            # Relative to the digits, not a taller unit letter: a small '4' is only
+            # just wider than a '1'.
+            current.append(self._classify(g, digit_h))
             prev_x1 = g.x1
         done = flush()
         return done if done is not None else ""

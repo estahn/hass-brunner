@@ -91,7 +91,8 @@ SCREENS: tuple[Screen, ...] = (
             Region("buffer_top_temp", (263, 246, 293, 262), invert=True),
             Region("buffer_middle_temp", (263, 296, 293, 312), invert=True),
             Region("buffer_bottom_temp", (263, 345, 305, 362), invert=True),
-            Region("buffer_pressure", (315, 405, 345, 421)),
+            # Must stop before "bar": in this font it is no taller than the digits.
+            Region("buffer_pressure", (315, 405, 343, 421)),
         ),
         landmark=(470, 337, 545, 356),  # "Hot water" label (Solar-PV is optional)
     ),

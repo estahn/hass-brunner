@@ -55,7 +55,7 @@ CASES = [
     ("system-overview.png", (263, 345, 305, 362), True, 34.0),
     ("system-overview.png", (66, 145, 102, 163), False, 0.0),
     ("system-overview.png", (66, 250, 102, 268), False, 4.5),
-    ("system-overview.png", (315, 405, 345, 421), False, 1.5),
+    ("system-overview.png", (315, 405, 343, 421), False, 1.5),
     ("system-overview.png", (250, 142, 315, 166), False, 3.0),  # outdoor
     # Bold '9' used to read as '3' (outdoor) and '0' (buffer 39 -> 30).
     ("system-overview-9c.png", (250, 142, 315, 166), False, 9.0),  # outdoor
@@ -77,6 +77,24 @@ CASES = [
     # Fireplace (stove loop) flow and return
     ("fireplace.png", (278, 142, 345, 166), False, 63.0),
     ("fireplace.png", (545, 142, 612, 166), False, 58.0),
+    # Small bold '1' (setpoint fields) used to read as '3'.
+    ("heating-circuit-1a.png", (252, 328, 332, 349), False, 17.0),
+    ("heating-circuit-1a.png", (519, 204, 599, 225), False, 1.0),
+    ("dark-system-overview-de.png", (315, 405, 343, 421), True, 1.4),
+    # The gap between "1" and "7" used to end the number.
+    ("bwp-sensors-17-de.png", (279, 179, 322, 196), False, 17.0),
+    # Regular-weight '9' used to read as '0' or '5'.
+    ("bwp-consumption-991-de.png", (480, 328, 574, 348), False, 991.0),
+    ("bwp-consumption-991-de.png", (480, 142, 574, 162), False, 989.6),
+    ("bwp-consumption-991-de.png", (240, 390, 307, 410), False, 988.0),
+    ("bwp-consumption-991-de.png", (240, 266, 307, 286), False, 49.8),
+    ("bwp-consumption-de.png", (240, 142, 307, 162), False, 17.9),
+    ("bwp-consumption-de.png", (240, 328, 307, 348), False, 459.0),
+    ("fireplace-de.png", (545, 142, 612, 166), False, 59.7),
+    ("eos-stove-9-de.png", (293, 196, 322, 212), False, 3.9),
+    ("bwp-sensors.png", (279, 207, 322, 224), False, 19.0),
+    ("eos-stove-de.png", (293, 196, 322, 212), False, 9.7),
+    ("brunner-eos.png", (293, 196, 322, 212), False, 4.9),
 ]
 
 
