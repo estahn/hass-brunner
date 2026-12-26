@@ -27,7 +27,9 @@ a screenshot committed under `docs/screens/`.
 ## Releasing (maintainers)
 
 1. In the PR, bump `version` in `custom_components/brunner/manifest.json` and
-   add `docs/releases/vX.Y.Z.md`.
+   add `docs/releases/vX.Y.Z.md`. Start it with the German version in a
+   collapsed `<details>` block, followed by the English notes (see
+   [v1.2.0](docs/releases/v1.2.0.md) for the layout).
 2. After it is merged, tag the merge commit on `main` and push the tag:
    `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`
 3. The *Release* workflow checks that the tag, the manifest version and the
