@@ -64,22 +64,23 @@ class EnumScreen:
 TAB_EOS = (230, 465)
 TAB_HEIZUNG = (300, 465)
 TAB_BWP = (370, 465)
+TABS = (TAB_EOS, TAB_HEIZUNG, TAB_BWP)
 
+# Grouped by tab, starting with the EOS tab where Home leaves the panel, so a
+# poll doesn't have to switch back and forth (see reader._taps_from).
 SCREENS: tuple[Screen, ...] = (
     Screen(
-        "bwp_sensors",
-        taps=(TAB_BWP, (118, 45)),
+        "eos_stove",
+        taps=(TAB_EOS, (118, 45)),  # EOS tab -> Tile stove (combustion) screen
         regions=(
-            Region("bwp_cop", (290, 122, 322, 140)),
-            Region("bwp_flow_rate", (250, 150, 322, 168)),
-            Region("bwp_flow_temp", (279, 179, 322, 196)),
-            Region("bwp_return_temp", (279, 207, 322, 224)),
-            Region("bwp_air_intake_temp", (282, 235, 322, 252)),
-            Region("bwp_heating_power", (262, 264, 296, 282)),
-            Region("bwp_pressure_high", (228, 293, 248, 309)),
-            Region("bwp_pressure_low", (288, 293, 308, 309)),
+            Region("combustion_chamber_temp", (249, 145, 345, 180)),
+            Region("stove_power", (293, 196, 322, 212)),
+            Region("stove_yield_today", (28, 360, 120, 380)),
         ),
-        landmark=(62, 122, 150, 144),  # "COP" label
+        enum_regions=(
+            EnumRegion("stove_state", "stove_state", (148, 396, 345, 424)),
+        ),
+        landmark=(152, 122, 290, 142),  # "Comb.chamber" label
     ),
     Screen(
         "system_overview",
@@ -123,19 +124,6 @@ SCREENS: tuple[Screen, ...] = (
         ),
         landmark=(118, 204, 170, 228),  # "Pump" label
     ),
-    Screen(
-        "eos_stove",
-        taps=(TAB_EOS, (118, 45)),  # EOS tab -> Tile stove (combustion) screen
-        regions=(
-            Region("combustion_chamber_temp", (249, 145, 345, 180)),
-            Region("stove_power", (293, 196, 322, 212)),
-            Region("stove_yield_today", (28, 360, 120, 380)),
-        ),
-        enum_regions=(
-            EnumRegion("stove_state", "stove_state", (148, 396, 345, 424)),
-        ),
-        landmark=(152, 122, 290, 142),  # "Comb.chamber" label
-    ),
 )
 
 
@@ -165,6 +153,21 @@ SCREENS = SCREENS + (
             Region("bwp_energy_total", (480, 328, 574, 348), thousands=True),
         ),
         landmark=(28, 120, 72, 400),  # rotated "BWP Verbrauch" title
+    ),
+    Screen(
+        "bwp_sensors",
+        taps=(TAB_BWP, (118, 45)),
+        regions=(
+            Region("bwp_cop", (290, 122, 322, 140)),
+            Region("bwp_flow_rate", (250, 150, 322, 168)),
+            Region("bwp_flow_temp", (279, 179, 322, 196)),
+            Region("bwp_return_temp", (279, 207, 322, 224)),
+            Region("bwp_air_intake_temp", (282, 235, 322, 252)),
+            Region("bwp_heating_power", (262, 264, 296, 282)),
+            Region("bwp_pressure_high", (228, 293, 248, 309)),
+            Region("bwp_pressure_low", (288, 293, 308, 309)),
+        ),
+        landmark=(62, 122, 150, 144),  # "COP" label
     ),
 )
 

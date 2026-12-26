@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run one full poll against a live Brunner touchdisplay and time it.
 
-Usage: python scripts/poll_once.py <host> [port] [--dump]
-Standalone (no Home Assistant), using the integration's own reader. Takes over
-the panel even if someone is using it. --dump saves each frame to scratch/.
+Usage: python scripts/poll_once.py <host> [port] [--dump] [--force]
+Standalone (no Home Assistant), using the integration's own reader. Like the
+integration, it only runs while the panel shows its screensaver; --force takes
+over regardless. --dump saves each frame to scratch/; that fetches complete
+frames, so the run takes longer than a normal poll.
 """
 
 from __future__ import annotations
@@ -27,9 +29,9 @@ enums = importlib.import_module("brunner.enums")
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if a != "--dump"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not args:
-        print("usage: poll_once.py <host> [port] [--dump]")
+        print("usage: poll_once.py <host> [port] [--dump] [--force]")
         sys.exit(2)
     host = args[0]
     port = int(args[1]) if len(args) > 1 else 5900
@@ -44,7 +46,8 @@ def main() -> None:
         print(f"  {time.monotonic() - start:5.1f} s  {label}")
 
     captures = reader.capture_screens(
-        host, port, require_screensaver=False, on_capture=on_capture
+        host, port, require_screensaver="--force" not in sys.argv,
+        on_capture=on_capture if "--dump" in sys.argv else None,
     )
     print(f"panel occupied for {time.monotonic() - start:.1f} s")
     if "--dump" in sys.argv:

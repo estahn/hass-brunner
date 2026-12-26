@@ -18,9 +18,9 @@ from PIL import Image
 
 from .enums import EnumMatcher, landmark_matches, load_landmarks
 from .ocr import GlyphOcr
-from .regions import ENUM_SCREENS, SCREENS, EnumScreen, Screen
+from .regions import ENUM_SCREENS, SCREENS, TABS, EnumScreen, Screen
 from .screensaver import is_screensaver
-from .vnc import capture_once, tap_once
+from .vnc import BrunnerVnc, Frame, capture_once, tap_once
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,13 +47,13 @@ _MODAL_ESC_TAP = (410, 412)
 # UI underneath can't press anything that matters.
 _WAKE_TAP = (230, 465)
 
-# Navigation timing, in seconds. Between the taps of a path a short fixed wait
-# has to do (nothing on those screens is checked); a tap that gets lost shows up
-# as a missing landmark and triggers the slow retry. After the last tap we look
-# at the screen after _MIN_SETTLE and then every _POLL_STEP.
-_STEP_SETTLE = 0.5
+# Waiting for a screen after the last tap of its path, in seconds: first look
+# after _MIN_SETTLE, then every _POLL_STEP, giving up (and retrying) after
+# _MAX_WAIT. Between the taps of a path the fixed ``settle`` applies: with 0.5 s
+# a live panel lost the next tap on 3 of 9 screens.
 _MIN_SETTLE = 0.3
 _POLL_STEP = 0.15
+_MAX_WAIT = 2.0
 
 
 class ModalPresentError(RuntimeError):
@@ -85,14 +85,20 @@ def _modal_present(image: Image.Image, landmarks: dict) -> bool:
 CaptureHook = Callable[[str, Image.Image], None]
 
 
-def _capture_image(host: str, port: int) -> Image.Image:
-    frame = capture_once(host, port)
+def _to_image(frame: Frame) -> Image.Image:
     return Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
 
 
-def _grab(host: str, port: int, label: str, on_capture: CaptureHook | None) -> Image.Image:
-    """Capture the framebuffer as an image and hand it to ``on_capture``."""
-    image = _capture_image(host, port)
+def _grab(
+    host: str, port: int, label: str, on_capture: CaptureHook | None, boxes: list | None = None
+) -> Image.Image:
+    """Capture an image and hand it to ``on_capture``.
+
+    Only ``boxes`` are fetched, unless ``on_capture`` wants to see the frame.
+    """
+    image = _to_image(
+        capture_once(host, port, boxes=boxes if on_capture is None else None)
+    )
     if on_capture is not None:
         on_capture(label, image)
     return image
@@ -106,28 +112,42 @@ def _value_boxes(screen: Screen | EnumScreen) -> list[tuple[int, int, int, int]]
 
 
 def _wait_for_screen(
-    host: str, port: int, screen: Screen | EnumScreen, refs: list, settle: float
+    vnc: BrunnerVnc, screen: Screen | EnumScreen, refs: list, full: bool
 ) -> tuple[Image.Image, bool]:
-    """Capture until ``screen`` is fully drawn, for at most ``settle`` seconds.
+    """Capture until ``screen`` is fully drawn, for at most ``_MAX_WAIT`` seconds.
 
     The landmark alone isn't enough: a label may be drawn before the values. So
     two frames in a row must match it and agree on every value box. When time
-    runs out the last frame counts if its landmark matches, exactly as if we had
-    simply waited ``settle`` seconds.
+    runs out the last frame counts if its landmark matches.
+
+    Only the landmark and the value boxes are fetched (~0.05 s against ~1 s for
+    a whole screen over Wi-Fi), unless ``full`` asks for complete frames.
     """
     boxes = _value_boxes(screen)
-    deadline = time.monotonic() + settle
-    time.sleep(min(_MIN_SETTLE, settle))
+    deadline = time.monotonic() + _MAX_WAIT
+    time.sleep(_MIN_SETTLE)
     previous: list[bytes] | None = None
     while True:
         last_chance = time.monotonic() >= deadline
-        image = _capture_image(host, port)
+        image = _to_image(vnc.capture(None if full else [screen.landmark, *boxes]))
         ok = any(landmark_matches(image, screen.landmark, ref) for ref in refs)
         current = [image.crop(box).tobytes() for box in boxes] if ok else None
         if last_chance or (ok and current == previous):
             return image, ok
         previous = current
         time.sleep(min(_POLL_STEP, max(0.0, deadline - time.monotonic())))
+
+
+def _taps_from(
+    current: Screen | EnumScreen, target: Screen | EnumScreen
+) -> tuple[tuple[int, int], ...]:
+    """The shortest path to ``target`` while ``current`` is known to be showing."""
+    if target.shortcut is not None and target.shortcut[0] == current.name:
+        return target.shortcut[1]
+    # Already on the right tab: its icons stay visible on every sub-screen.
+    if target.taps[0] in TABS and target.taps[0] == current.taps[0]:
+        return target.taps[1:]
+    return target.taps
 
 
 def _navigate_and_capture(
@@ -141,9 +161,9 @@ def _navigate_and_capture(
 ) -> tuple[Image.Image, bool]:
     """Run a tap sequence and capture; if a landmark check fails, retry once.
 
-    The first attempt goes as fast as the panel draws. The retry takes the full
-    ``screen.taps`` path and waits ``settle`` after every tap, in case the first
-    one was too quick for the panel.
+    The first attempt watches for the screen on the connection that sent the
+    last tap (still one tap per connection), so it goes as fast as the panel
+    draws. The retry takes the full ``screen.taps`` path with fixed waits.
 
     Returns ``(image, confirmed)``. ``confirmed`` is False when the screen's
     landmark never matched: the image is then some *other* screen, and reading
@@ -155,11 +175,13 @@ def _navigate_and_capture(
         # Nothing to recognise the screen by, so only a fixed wait will do.
         for tap in screen.taps:
             tap_once(host, port, *tap, settle=settle)
-        return _grab(host, port, name, on_capture), True
+        return _grab(host, port, name, on_capture, _value_boxes(screen)), True
 
-    for i, tap in enumerate(taps, start=1):
-        tap_once(host, port, *tap, settle=0 if i == len(taps) else min(_STEP_SETTLE, settle))
-    image, ok = _wait_for_screen(host, port, screen, refs, settle)
+    for tap in taps[:-1]:
+        tap_once(host, port, *tap, settle=settle)
+    with BrunnerVnc(host, port) as vnc:
+        vnc.tap(*taps[-1], settle=0)
+        image, ok = _wait_for_screen(vnc, screen, refs, full=on_capture is not None)
     if on_capture is not None:
         on_capture(name, image)
     if ok:
@@ -168,7 +190,8 @@ def _navigate_and_capture(
     _LOGGER.debug("Brunner: wrong screen for %s, retrying slowly", name)
     for tap in screen.taps:
         tap_once(host, port, *tap, settle=settle)
-    image = _grab(host, port, f"{name}_retry", on_capture)
+    boxes = [screen.landmark, *_value_boxes(screen)]
+    image = _grab(host, port, f"{name}_retry", on_capture, boxes)
     if any(landmark_matches(image, screen.landmark, ref) for ref in refs):
         return image, True
     _LOGGER.warning(
@@ -202,12 +225,13 @@ def capture_screens(
     here: only the checks that steer navigation (screensaver, dialog, landmark)
     look at the pixels. The panel is back on Home when this returns.
 
-    ``settle`` is the longest wait for a screen to appear before retrying.
+    ``settle`` is the wait after each tap that leads towards a screen.
 
     ``on_capture(label, image)`` gets these frames, in capture order: the
     screensaver check, the dialog checks and the last frame of each navigation
     attempt (a retry is labelled ``<screen>_retry``). It runs while the panel is occupied, so it
-    should return quickly.
+    should return quickly. Without it only the parts of a screen that get read
+    are fetched, which is much faster.
     """
     landmarks = load_landmarks()
     # Only take over the panel while its screensaver is showing (nobody is using
@@ -222,7 +246,9 @@ def capture_screens(
     # Try once to dismiss it with "esc"; if it's still up, skip this poll so the
     # coordinator marks entities unavailable instead of publishing garbage.
     for attempt in (1, 2):
-        image = _grab(host, port, f"dialog_check_{attempt}", on_capture)
+        image = _grab(
+            host, port, f"dialog_check_{attempt}", on_capture, [MODAL_LANDMARK_BOX]
+        )
         if not _modal_present(image, landmarks):
             break
         if attempt == 1:
@@ -239,10 +265,8 @@ def capture_screens(
     captures: list[Capture] = []
     for screen in screens:
         taps = screen.taps
-        if screen.shortcut is not None and captures:
-            previous, short_taps = screen.shortcut
-            if captures[-1].confirmed and captures[-1].screen.name == previous:
-                taps = short_taps
+        if captures and captures[-1].confirmed:
+            taps = _taps_from(captures[-1].screen, screen)
         image, ok = _navigate_and_capture(
             host, port, screen, taps, settle, landmarks, on_capture
         )

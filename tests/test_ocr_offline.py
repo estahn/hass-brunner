@@ -398,6 +398,28 @@ def _load_reader():
     return importlib.import_module("brunner_pkg_test.reader")
 
 
+def _fake_vnc(tap=lambda *a, **k: None, capture=lambda boxes: None):
+    """A stand-in for vnc.BrunnerVnc: one connection, given behaviour."""
+
+    class _Vnc:
+        def __init__(self, host, port):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def tap(self, x, y, settle=1.0):
+            tap("h", 0, x, y, settle=settle)
+
+        def capture(self, boxes=None):
+            return capture(boxes)
+
+    return _Vnc
+
+
 def test_capture_screens_hands_every_capture_to_on_capture(monkeypatch):
     reader = _load_reader()
     saver = Image.open(os.path.join(_SCREENS, "screensaver-clock.png")).convert("RGB")
@@ -408,7 +430,7 @@ def test_capture_screens_hands_every_capture_to_on_capture(monkeypatch):
         def __init__(self, im):
             self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
 
-    monkeypatch.setattr(reader, "capture_once", lambda h, p: _Frame(next(frames)))
+    monkeypatch.setattr(reader, "capture_once", lambda h, p, boxes=None: _Frame(next(frames)))
     monkeypatch.setattr(reader, "tap_once", lambda *a, **k: None)
     Screen = reader.Screen
     screens = (Screen(name="nolandmark", taps=(), regions=(), landmark=None),)
@@ -430,12 +452,14 @@ def test_capture_screens_labels_navigation_retry(monkeypatch):
         def __init__(self, im):
             self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
 
-    monkeypatch.setattr(reader, "capture_once", lambda h, p: _Frame(next(frames)))
+    monkeypatch.setattr(reader, "capture_once", lambda h, p, boxes=None: _Frame(next(frames)))
     monkeypatch.setattr(reader, "tap_once", lambda *a, **k: None)
     # A landmark that never matches forces the one retry.
     monkeypatch.setattr(reader, "load_landmarks", lambda: {"lost": object()})
     monkeypatch.setattr(reader, "landmark_matches", lambda *a, **k: False)
-    screens = (reader.Screen(name="lost", taps=(), landmark=(0, 0, 1, 1)),)
+    monkeypatch.setattr(reader, "_wait_for_screen", lambda *a, **k: (ui, False))
+    monkeypatch.setattr(reader, "BrunnerVnc", _fake_vnc())
+    screens = (reader.Screen(name="lost", taps=((1, 1),), landmark=(0, 0, 1, 1)),)
     seen = []
     reader.capture_screens(
         "h", 0, settle=0, screens=screens,
@@ -456,7 +480,7 @@ def test_all_screens_are_captured_before_any_ocr(monkeypatch):
         def __init__(self, im):
             self.width, self.height, self.rgb = im.width, im.height, im.tobytes()
 
-    def capture(host, port):
+    def capture(host, port, boxes=None):
         events.append("panel")
         return _Frame(next(frames))
 
@@ -552,6 +576,7 @@ class _FakePanel:
         self.now = 0.0
         self.delay, self.partial, self.drop = delay, partial, set(drop)
         self.taps = []
+        self.requested = []
         self.page = self.drawn = "other"
         self.ready = 0.0
         self.shots = {
@@ -567,6 +592,9 @@ class _FakePanel:
         monkeypatch.setattr(reader, "time", clock)
         monkeypatch.setattr(reader, "tap_once", self.tap)
         monkeypatch.setattr(reader, "capture_once", self.capture)
+        monkeypatch.setattr(
+            reader, "BrunnerVnc", _fake_vnc(self.tap, lambda boxes: self.capture("h", 0, boxes))
+        )
         self.screens = tuple(
             s for s in reader.SCREENS if s.name in ("bwp_heat_yield", "bwp_consumption")
         )
@@ -590,13 +618,19 @@ class _FakePanel:
     def _visible(self):
         return self.page if self.now >= self.ready else self.drawn
 
-    def capture(self, host, port):
+    def capture(self, host, port, boxes=None):
         import types
 
         self.now += 0.05
+        self.requested.append(boxes)
         image = self.shots[self._visible()].copy()
         if self.now < self.ready + self.partial:
             image.paste((255, 255, 255), (100, 100, 640, 440))  # labels only
+        if boxes:  # like the real client: nothing outside the boxes
+            part = Image.new("RGB", image.size)
+            for box in boxes:
+                part.paste(image.crop(box), box[:2])
+            image = part
         return types.SimpleNamespace(width=640, height=480, rgb=image.tobytes())
 
     def run(self, reader):
@@ -626,8 +660,8 @@ def test_fast_panel_is_read_early_and_consumption_scrolls_on(monkeypatch):
     assert seen == ["bwp_heat_yield", "bwp_consumption"]
     assert _energy(values) == _ENERGY
     assert nav == [*panel.screens[0].taps, panel.SCROLL]
-    # Home taps 1.6 s, two in-between taps 1.0 s; well under 1 s per screen.
-    assert panel.now < 1.6 + 1.0 + 2 * 0.7
+    # Home taps 1.6 s, two in-between taps 2.0 s; well under 1 s per screen.
+    assert panel.now < 1.6 + 2.0 + 2 * 0.7
 
 
 def test_half_drawn_screen_is_not_read(monkeypatch):
@@ -656,3 +690,94 @@ def test_shortcut_not_used_when_previous_screen_unconfirmed(monkeypatch):
     assert values["bwp_heat_today"] is None
     assert values["bwp_energy_today"] == 17.9
     assert nav[6:] == list(panel.screens[1].taps)
+
+
+def test_tab_is_not_tapped_again_on_the_same_tab():
+    reader = _load_reader()
+    by_name = {s.name: s for s in reader.SCREENS + reader.ENUM_SCREENS}
+    path = lambda a, b: reader._taps_from(by_name[a], by_name[b])  # noqa: E731
+    assert path("hot_water", "fireplace") == by_name["fireplace"].taps[1:]
+    assert path("bwp_sensors", "bwp_status") == by_name["bwp_status"].taps[1:]
+    assert path("eos_stove", "system_overview") == by_name["system_overview"].taps
+    assert path("bwp_heat_yield", "bwp_consumption") == (_FakePanel.SCROLL,)
+    # Every path ends in at least one tap, so there is always something to watch.
+    order = reader.SCREENS + reader.ENUM_SCREENS
+    assert all(reader._taps_from(a, b) for a, b in zip(order, order[1:], strict=False))
+
+
+def test_vnc_decodes_hextile():
+    import struct
+
+    vnc = _load("brunner_vnc_test", os.path.join(_BRUNNER, "vnc.py"))
+    client = vnc.BrunnerVnc("h")
+    client.width, client.height = 34, 2  # tiles of 16, 16 and 2 pixels
+    bg, fg, other = bytes([3, 2, 1, 0]), bytes([6, 5, 4, 0]), bytes([9, 8, 7, 0])
+    tiles = (
+        bytes([2 | 4 | 8]) + bg + fg + bytes([1, 0x10, 0x20])  # 3x1 fg at (1, 0)
+        + bytes([8 | 16, 1]) + other + bytes([0x01, 0x00])  # keeps bg; 1x1 at (0, 1)
+        + bytes([1]) + fg * 4  # raw
+    )
+    reply = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, 34, 2, 5) + tiles
+
+    class _Sock:
+        data = reply
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, n):
+            out, self.data = self.data[:7], self.data[7:]  # arrives in small pieces
+            return out
+
+    client._sock = _Sock()
+    rgb = client.capture().rgb
+    b, f, o = bytes([1, 2, 3]), bytes([4, 5, 6]), bytes([7, 8, 9])
+    assert rgb == b + f * 3 + b * 12 + b * 16 + f * 2 + b * 16 + o + b * 15 + f * 2
+
+
+def test_partial_frames_read_the_same_values(monkeypatch):
+    """Without a screenshot hook only the boxes that get read are fetched."""
+    reader = _load_reader()
+    panel = _FakePanel(reader, monkeypatch, delay=0.1)
+    captures = reader.capture_screens(
+        "h", 0, screens=panel.screens, require_screensaver=False
+    )
+    assert None not in panel.requested
+    assert all(c.confirmed for c in captures)
+    values = reader.parse_screens(
+        captures, ocr.GlyphOcr.load(_GLYPHS), enums.EnumMatcher({})
+    )
+    assert _energy(values) == _ENERGY
+
+    panel = _FakePanel(reader, monkeypatch, delay=0.1)
+    panel.run(reader)  # with a hook: complete frames only
+    assert set(panel.requested) == {None}
+
+
+def test_vnc_partial_capture_waits_for_every_box():
+    import struct
+
+    vnc = _load("brunner_vnc_test", os.path.join(_BRUNNER, "vnc.py"))
+    client = vnc.BrunnerVnc("h")
+    client.width, client.height = 4, 1
+
+    def update(x, pixel):
+        head = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", x, 0, 1, 1, 0)
+        return head + pixel
+
+    class _Sock:
+        data = update(0, bytes([3, 2, 1, 0])) + update(3, bytes([6, 5, 4, 0]))
+        sent = b""
+
+        def sendall(self, data):
+            self.sent += data
+
+        def recv(self, n):
+            out, self.data = self.data[:n], self.data[n:]
+            return out
+
+    client._sock = sock = _Sock()
+    # Two boxes answered by two updates; overlapping boxes mustn't hang either.
+    frame = client.capture([(0, 0, 1, 1), (3, 0, 4, 1), (3, 0, 4, 1)])
+    assert frame.rgb == bytes([1, 2, 3, 0, 0, 0, 0, 0, 0, 4, 5, 6])
+    assert sock.sent[:10] == struct.pack(">BBHHHH", 3, 0, 0, 0, 1, 1)

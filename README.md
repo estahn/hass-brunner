@@ -191,7 +191,7 @@ integration reads the screen the way you would:
 4. publish them as Home Assistant entities.
 
 > [!NOTE]
-> Reading the screens takes over the panel for about 20 seconds. It only happens
+> Reading the screens takes over the panel for about 30 seconds. It only happens
 > while the display shows its clock screensaver. If someone is using the panel,
 > the integration waits until the screensaver is back (it learns how long the
 > panel takes to time out), and the entities keep their last values meanwhile.

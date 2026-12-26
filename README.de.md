@@ -206,7 +206,7 @@ würden:
 4. als Home-Assistant-Entitäten veröffentlichen.
 
 > [!NOTE]
-> Das Lesen der Bildschirme übernimmt das Display für etwa 20 Sekunden. Das
+> Das Lesen der Bildschirme übernimmt das Display für etwa 30 Sekunden. Das
 > passiert nur, während das Display den Uhr-Bildschirmschoner zeigt. Bedient
 > jemand das Display, wartet die Integration, bis der Bildschirmschoner wieder
 > erscheint (sie lernt, wie lange das Display bis dahin braucht). Die Entitäten

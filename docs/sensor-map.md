@@ -167,12 +167,17 @@ Archive is rolling 2 h graphs only — no history backfill.
   Home, then reads the frames (`parse_screens`). Only the screensaver, dialog and
   landmark checks look at pixels while the panel is occupied; they steer
   navigation. Debug PNGs are also written after the panel is released.
-- Waits adapt to the panel: 0.5 s between the taps of a path; after the last tap
-  the reader captures from 0.3 s on until the landmark matches and two frames in
-  a row agree on every value box, for at most 1 s. If the screen isn't confirmed,
-  the retry uses the full path with 1 s after every tap.
-- `bwp_consumption` is reached with one scroll tap from `bwp_heat_yield` (its
-  `shortcut`), or by the full path if that screen wasn't confirmed.
+- Captures use Hextile (lossless): a whole screen is ~400 kB and takes ~1 s
+  instead of 1.2 MB and 3-4 s Raw, measured over Wi-Fi on 2026-12-26. A poll only
+  fetches the landmark and value boxes (~0.05 s), unless screenshots are saved.
+  Opening a connection takes ~0.5 s.
+- 1 s wait between the taps of a path (0.5 s lost taps on 3 of 9 screens). After
+  the last tap the reader watches on the same connection from 0.3 s on until the
+  landmark matches and two frames in a row agree on every value box, for at most
+  2 s. If the screen isn't confirmed, it retries the full path with fixed waits.
+- Screens are read tab by tab, and the tab isn't tapped again while a confirmed
+  screen of it is showing. `bwp_consumption` is one scroll tap from
+  `bwp_heat_yield` (its `shortcut`).
 - OCR via bundled digit templates (`ocr.py` + `glyphs.npz`), verified live.
 - Default poll cadence 5 min (`const.py`) to minimise local‑display takeover.
 
