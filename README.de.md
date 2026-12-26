@@ -48,8 +48,9 @@ der sie entwickelt wurde.
 | Anlage | Status |
 | --- | --- |
 | Wärmepumpe BWP 13 green, Kachelofen EOS, BHZ, Solar-PV, ein Heizkreis; Touchdisplay auf Deutsch und Englisch | ✅ Täglich getestet |
-| Andere BWP-Modelle, andere Geräte, weitere Heizkreise | ❓ Ungetestet: funktioniert eventuell nur teilweise oder gar nicht |
-| Andere Display-Firmware, andere Sprachen oder das dunkle Design | ❓ Ungetestet: funktioniert eventuell gar nicht |
+| Dunkles Design (Touchdisplay 2.0), BWP 9, ohne Solar-PV, zwei Heizkreise (der erste wird gelesen) | 🧪 Anhand von Screenshots von Nutzern umgesetzt, noch nicht an einem echten Display bestätigt; Energiewerte der Wärmepumpe fehlen eventuell |
+| Andere BWP-Modelle, andere Geräte | ❓ Ungetestet: funktioniert eventuell nur teilweise oder gar nicht |
+| Andere Display-Firmware oder andere Sprachen | ❓ Ungetestet: funktioniert eventuell gar nicht |
 
 > [!WARNING]
 > Die Integration tippt feste Positionen auf dem Display an. Bei einer anderen

@@ -44,8 +44,9 @@ where the screens look like the ones it was built from.
 | Setup | Status |
 | --- | --- |
 | BWP 13 green heat pump, EOS wood stove (Kachelofen), BHZ, Solar-PV, one heating circuit; Touchdisplay in German and English | ✅ Tested daily |
-| Other BWP models, other units, more heating circuits | ❓ Untested: may work partly or not at all |
-| Other display firmware, languages or the dark design | ❓ Untested: may not work at all |
+| Dark design (Touchdisplay 2.0), BWP 9, no Solar-PV, two heating circuits (the first is read) | 🧪 Built from users' screenshots, not yet confirmed on a real display; heat pump energy values may be missing |
+| Other BWP models, other units | ❓ Untested: may work partly or not at all |
+| Other display firmware or languages | ❓ Untested: may not work at all |
 
 > [!WARNING]
 > The integration taps fixed positions on the display. On another setup, a
@@ -272,6 +273,7 @@ custom_components/brunner/
   ocr.py            digit matcher; glyphs.npz holds its templates
   buttons.py        checks a button before it is tapped; buttons.npz holds references
   enums.py          text states; enum_templates.npz holds their templates
+  theme.py          light and dark display design
   screensaver.py    clock screensaver detection
   backoff.py        retry timing while the panel is in use
   counters.py       energy counter spike guard

@@ -24,6 +24,11 @@ class Region:
     scale: float = 1.0
     # German digit grouping possible ("1.726 kWh"); see GlyphOcr.read_number.
     thousands: bool = False
+    # Dark text on a light field in the dark design too (editable setpoints).
+    inset: bool = False
+    # The same box shows a temperature instead of power on some systems; those
+    # readings are dropped (see GlyphOcr.has_degree_sign).
+    not_celsius: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,13 +87,13 @@ SCREENS: tuple[Screen, ...] = (
         regions=(
             Region("outdoor_temp", (250, 142, 315, 166)),  # wide: "-12 °C" grows left
             Region("solar_pv_power", (66, 145, 102, 163)),
-            Region("fireplace_power", (66, 250, 102, 268)),
+            Region("fireplace_power", (66, 250, 102, 268), not_celsius=True),
             Region("buffer_top_temp", (263, 246, 293, 262), invert=True),
             Region("buffer_middle_temp", (263, 296, 293, 312), invert=True),
             Region("buffer_bottom_temp", (263, 345, 305, 362), invert=True),
             Region("buffer_pressure", (315, 405, 345, 421)),
         ),
-        landmark=(58, 183, 150, 202),  # "Solar-PV" label
+        landmark=(470, 337, 545, 356),  # "Hot water" label (Solar-PV is optional)
     ),
     Screen(
         "heating_circuit_1",
@@ -105,7 +110,7 @@ SCREENS: tuple[Screen, ...] = (
         "hot_water",
         taps=(TAB_HEIZUNG, (440, 45)),
         regions=(
-            Region("dhw_set_temp", (272, 269, 302, 284)),
+            Region("dhw_set_temp", (272, 269, 302, 284), inset=True),
         ),
         landmark=(118, 142, 215, 166),  # "Water pump" label
     ),
@@ -124,7 +129,7 @@ SCREENS: tuple[Screen, ...] = (
         regions=(
             Region("combustion_chamber_temp", (249, 145, 345, 180)),
             Region("stove_power", (293, 196, 322, 212)),
-            Region("stove_yield_today", (28, 360, 120, 380)),
+            Region("stove_yield_today", (28, 360, 108, 380)),
         ),
         enum_regions=(
             EnumRegion("stove_state", "stove_state", (148, 396, 345, 424)),

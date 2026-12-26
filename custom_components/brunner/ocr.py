@@ -34,6 +34,9 @@ from PIL import Image
 GLYPH_H = 24
 GLYPH_W = 16
 _INK_THRESHOLD = 0.35  # fraction of a column that must be ink to count as a stroke
+# Brightness range (0..255) below which a crop is empty background: the dark
+# design's shaded panels vary by up to ~50, text differs from them by 150+.
+_MIN_CONTRAST = 80
 
 
 @dataclass
@@ -102,7 +105,15 @@ class GlyphOcr:
             token = "".join(current)
             return token if any(c.isdigit() for c in token) else None
 
+        top = min(g.y0 for g in glyphs if g.bitmap.shape[0] >= ref_h * 0.7)
         for g in glyphs:
+            if _is_degree_sign(g, ref_h, top):  # starts the unit
+                done = flush()
+                if done is not None:
+                    return done
+                current = []
+                prev_x1 = g.x1
+                continue
             if prev_x1 is not None and (g.x0 - prev_x1) > gap_limit:
                 done = flush()
                 if done is not None:
@@ -113,10 +124,23 @@ class GlyphOcr:
         done = flush()
         return done if done is not None else ""
 
+    def has_degree_sign(
+        self, image: Image.Image, box: tuple[int, int, int, int], invert: bool = False
+    ) -> bool:
+        """True if ``box`` holds a temperature ("34 °C") rather than, say, kW."""
+        glyphs = _segment(self._binarise(image.crop(box), invert))
+        if not glyphs:
+            return False
+        ref_h = max(g.bitmap.shape[0] for g in glyphs)
+        top = min(g.y0 for g in glyphs if g.bitmap.shape[0] >= ref_h * 0.7)
+        return any(_is_degree_sign(g, ref_h, top) for g in glyphs)
+
     # -- internals -----------------------------------------------------------
     @staticmethod
     def _binarise(crop: Image.Image, invert: bool) -> np.ndarray:
         arr = np.asarray(crop.convert("L"), dtype=np.float32)
+        if arr.max() - arr.min() < _MIN_CONTRAST:
+            return np.zeros(arr.shape, dtype=bool)
         # Otsu-ish: midpoint between min and max is plenty for this UI.
         thr = (arr.min() + arr.max()) / 2.0
         ink = arr < thr  # dark is ink
@@ -150,6 +174,13 @@ class GlyphOcr:
         norm = _normalise(g.bitmap)
         diffs = ((self._stack - norm) ** 2).sum(axis=(1, 2))
         return self._chars[int(diffs.argmin())]
+
+
+def _is_degree_sign(g: _Glyph, ref_h: int, top: int) -> bool:
+    """A small glyph hanging from the top of the line (separators sit at the
+    bottom, a minus sign in the middle)."""
+    h = g.bitmap.shape[0]
+    return ref_h * 0.25 <= h <= ref_h * 0.6 and g.y0 <= top + ref_h * 0.15
 
 
 def _bottom_centroid(bitmap: np.ndarray) -> float:
