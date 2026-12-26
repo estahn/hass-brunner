@@ -58,6 +58,12 @@ SEEDS = [
             "stove_state": "burn_out@de",  # "Stufe 4 - Ausbrand"
         },
     ),
+    (
+        "docs/screens/eos-stove-glut-de.png",
+        {
+            "stove_state": "embers@de",  # "Stufe 5 - Glut"
+        },
+    ),
 ]
 
 # Enum boxes come from both the dedicated enum screens and any enum_regions
