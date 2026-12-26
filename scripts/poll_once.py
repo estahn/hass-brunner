@@ -4,7 +4,7 @@
 Usage: python scripts/poll_once.py <host> [port] [--dump] [--force]
 Standalone (no Home Assistant), using the integration's own reader. Like the
 integration, it only runs while the panel shows its screensaver; --force takes
-over regardless. --dump saves each frame to scratch/; that fetches complete
+over regardless. It stops if the panel's layout isn't known. --dump saves each frame to scratch/; that fetches complete
 frames, so the run takes longer than a normal poll.
 """
 
@@ -26,6 +26,7 @@ sys.modules["brunner"] = _pkg
 reader = importlib.import_module("brunner.reader")
 ocr = importlib.import_module("brunner.ocr")
 enums = importlib.import_module("brunner.enums")
+vnc = importlib.import_module("brunner.vnc")
 
 
 def main() -> None:
@@ -45,10 +46,18 @@ def main() -> None:
         frames.append((label, image))
         print(f"  {time.monotonic() - start:5.1f} s  {label}")
 
-    captures = reader.capture_screens(
-        host, port, require_screensaver="--force" not in sys.argv,
-        on_capture=on_capture if "--dump" in sys.argv else None,
-    )
+    try:
+        captures = reader.capture_screens(
+            host, port, require_screensaver="--force" not in sys.argv,
+            on_capture=on_capture if "--dump" in sys.argv else None,
+        )
+    except (
+        reader.ModalPresentError,
+        reader.PanelInUseError,
+        reader.UnknownLayoutError,
+        vnc.BrunnerVncError,
+    ) as err:
+        sys.exit(f"not read: {err}")
     print(f"panel occupied for {time.monotonic() - start:.1f} s")
     if "--dump" in sys.argv:
         os.makedirs("scratch", exist_ok=True)

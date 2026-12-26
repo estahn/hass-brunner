@@ -64,7 +64,6 @@ class EnumScreen:
 TAB_EOS = (230, 465)
 TAB_HEIZUNG = (300, 465)
 TAB_BWP = (370, 465)
-TABS = (TAB_EOS, TAB_HEIZUNG, TAB_BWP)
 
 # Grouped by tab, starting with the EOS tab where Home leaves the panel, so a
 # poll doesn't have to switch back and forth (see reader._taps_from).

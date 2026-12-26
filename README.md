@@ -44,8 +44,16 @@ where the screens look like the ones it was built from.
 | Setup | Status |
 | --- | --- |
 | BWP 13 green heat pump, EOS wood stove (Kachelofen), BHZ, Solar-PV, one heating circuit; Touchdisplay in German and English | ✅ Tested daily |
-| Other BWP models, other units, more heating circuits | ❓ Untested: likely partly working |
-| Other display firmware or languages | ❓ Untested |
+| Other BWP models, other units, more heating circuits | ❓ Untested: may work partly or not at all |
+| Other display firmware, languages or the dark design | ❓ Untested: may not work at all |
+
+> [!WARNING]
+> The integration taps fixed positions on the display. On another setup, a
+> different button can be there, for example the flue gas test. It therefore
+> checks each tab and menu icon before tapping it, and leaves the panel alone if
+> the tabs aren't the ones it knows. Buttons *inside* a screen aren't checked.
+> If your setup isn't the tested one, stay at the panel for the first poll and
+> disable the integration if it does something unexpected.
 
 Values that a setup doesn't have, or that sit somewhere else on its screens,
 show as *unknown* or wrong. **Help add your setup:** turn on
@@ -185,7 +193,8 @@ data API behind them, and no Modbus without the Energiemanager board. So this
 integration reads the screen the way you would:
 
 1. connect to the display over VNC (a small pure-Python client),
-2. tap through the screens and capture each one,
+2. tap through the screens and capture each one, checking each tab and menu icon
+   before tapping it,
 3. release the panel, then read the numbers at known positions in the captures
    with a bundled digit matcher,
 4. publish them as Home Assistant entities.
@@ -205,6 +214,11 @@ as a numbered PNG and a `run.json` with the outcome and the values read. Polls
 skipped because someone was using the panel aren't saved. Please
 [open a bug report](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
 with the PNG of the affected screen, then turn the option off again.
+
+**The log says *display layout not recognised*.** Your panel's tabs differ from
+the ones the integration knows, or a dialog was open. It didn't tap any further,
+and the entities are unavailable. If it keeps happening, your setup isn't
+supported yet: see [Supported setups](#supported-setups).
 
 **Sensors show *unknown* after a restart.** The first read waits until nobody is
 using the panel. Values appear after the first successful poll.
@@ -257,6 +271,7 @@ custom_components/brunner/
   reader.py         navigates the screens and reads one full poll
   regions.py        screens, tap paths and value regions
   ocr.py            digit matcher; glyphs.npz holds its templates
+  buttons.py        checks a button before it is tapped; buttons.npz holds references
   enums.py          text states; enum_templates.npz holds their templates
   screensaver.py    clock screensaver detection
   backoff.py        retry timing while the panel is in use
@@ -276,5 +291,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the release steps.
 ## Disclaimer
 
 Unofficial, and not affiliated with Ulrich Brunner GmbH. The integration only
-reads values and doesn't change any settings; use it at your own risk.
+reads values and isn't meant to change any settings, but it does operate the
+panel by tapping; use it at your own risk.
 "BRUNNER", "myBRUNNER", "BWP", "EOS" and "BHZ" are trademarks of their owner.

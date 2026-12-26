@@ -23,7 +23,7 @@ from custom_components.brunner.const import (  # noqa: E402
     CONF_SCAN_INTERVAL,
     DOMAIN,
 )
-from custom_components.brunner.reader import PanelInUseError  # noqa: E402
+from custom_components.brunner.reader import PanelInUseError, UnknownLayoutError  # noqa: E402
 from custom_components.brunner.vnc import BrunnerVncError  # noqa: E402
 
 VALUES = {"bwp_flow_rate": 0.0, "bwp_heating_power": 0.0, "bwp_running": False}
@@ -70,6 +70,25 @@ async def test_unreachable_display_retries_setup(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_unknown_layout_makes_entities_unavailable(
+    hass: HomeAssistant, enable_custom_integrations, caplog
+) -> None:
+    entry = _entry(hass)
+    with (
+        patch("custom_components.brunner.screensaver_showing", return_value=True),
+        patch(
+            "custom_components.brunner.coordinator.capture_screens",
+            side_effect=UnknownLayoutError("tabs"),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get("sensor.brunner_heating_outdoor_temperature")
+    assert state is not None and state.state == "unavailable"
+    assert "layout not recognised" in caplog.text
+    await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_successful_poll_learns_timeout(

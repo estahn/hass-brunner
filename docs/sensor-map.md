@@ -174,7 +174,11 @@ Archive is rolling 2 h graphs only — no history backfill.
 - 1 s wait between the taps of a path (0.5 s lost taps on 3 of 9 screens). After
   the last tap the reader watches on the same connection from 0.3 s on until the
   landmark matches and two frames in a row agree on every value box, for at most
-  2 s. If the screen isn't confirmed, it retries the full path with fixed waits.
+  2 s. If the screen isn't confirmed, it retries the full path with fixed waits,
+  twice: the panel was seen dropping the same icon tap two times in a row.
+- Every tab and menu icon is checked right before it is tapped (`buttons.py`), on
+  the same connection and fetching only that button. This includes the shorter
+  paths; the icons look the same on every sub-screen of a tab.
 - Screens are read tab by tab, and the tab isn't tapped again while a confirmed
   screen of it is showing. `bwp_consumption` is one scroll tap from
   `bwp_heat_yield` (its `shortcut`).

@@ -16,9 +16,10 @@ from dataclasses import dataclass
 
 from PIL import Image
 
+from .buttons import TABS, icon_box, icon_visible, is_icon, load_buttons, tab_visible
 from .enums import EnumMatcher, landmark_matches, load_landmarks
 from .ocr import GlyphOcr
-from .regions import ENUM_SCREENS, SCREENS, TABS, EnumScreen, Screen
+from .regions import ENUM_SCREENS, SCREENS, TAB_EOS, EnumScreen, Screen
 from .screensaver import is_screensaver
 from .vnc import BrunnerVnc, Frame, capture_once, tap_once
 
@@ -26,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Home baseline: tap Home on the EOS tab so every screen's tap sequence starts
 # from a known place.
-_HOME_TAPS = ((230, 465), (40, 45))
+_HOME_TAPS = (TAB_EOS, (40, 45))
 
 # A PIN / setpoint keypad dialog left open on the panel overlays every screen and
 # swallows navigation taps, so the poller would capture a frozen frame and OCR
@@ -54,10 +55,16 @@ _WAKE_TAP = (230, 465)
 _MIN_SETTLE = 0.3
 _POLL_STEP = 0.15
 _MAX_WAIT = 2.0
+# Pause before looking a second time for a button that isn't there.
+_RECHECK = 1.0
 
 
 class ModalPresentError(RuntimeError):
     """A blocking dialog is open on the panel and could not be dismissed."""
+
+
+class UnknownLayoutError(RuntimeError):
+    """The panel's tabs aren't the ones we know, so tapping would be guesswork."""
 
 
 class PanelInUseError(RuntimeError):
@@ -142,12 +149,87 @@ def _taps_from(
     current: Screen | EnumScreen, target: Screen | EnumScreen
 ) -> tuple[tuple[int, int], ...]:
     """The shortest path to ``target`` while ``current`` is known to be showing."""
+    if not (target.taps and current.taps):
+        return target.taps
     if target.shortcut is not None and target.shortcut[0] == current.name:
         return target.shortcut[1]
     # Already on the right tab: its icons stay visible on every sub-screen.
     if target.taps[0] in TABS and target.taps[0] == current.taps[0]:
         return target.taps[1:]
     return target.taps
+
+
+def _button_box(tap: tuple[int, int]) -> tuple[int, int, int, int] | None:
+    """Where to look before tapping, or None for buttons inside a screen."""
+    if tap in TABS:
+        return TABS[tap][1]
+    return icon_box(tap) if is_icon(tap) else None
+
+
+def _button_there(
+    image: Image.Image, tab: tuple[int, int], tap: tuple[int, int], buttons: dict
+) -> bool:
+    if tap in TABS:
+        return tab_visible(image, tap, buttons)
+    return icon_visible(image, tab, tap, buttons)
+
+
+def _tap_checked(
+    vnc: BrunnerVnc,
+    tap: tuple[int, int],
+    tab: tuple[int, int],
+    buttons: dict,
+    name: str,
+    settle: float,
+    on_capture: CaptureHook | None = None,
+) -> bool:
+    """Tap a button, but only if it is where we expect it (see buttons.py).
+
+    The check fetches just that button, on the connection that then taps it, so
+    it is as fresh as can be. ``tab`` is the tab whose menu should be showing.
+    Buttons inside a screen have no reference and are tapped unchecked.
+
+    Returns False, without tapping, if a menu icon isn't there. Raises
+    UnknownLayoutError if a tab isn't.
+    """
+    box = _button_box(tap)
+    if box is not None and not _button_there(
+        _to_image(vnc.capture([box])), tab, tap, buttons
+    ):
+        # Look again before giving up: the panel may be in mid-transition.
+        time.sleep(_RECHECK)
+        if not _button_there(_to_image(vnc.capture([box])), tab, tap, buttons):
+            is_tab = tap in TABS
+            if on_capture is not None:
+                label = f"{name}_{'tabs' if is_tab else 'menu'}"
+                on_capture(label, _to_image(vnc.capture()))
+            if is_tab:
+                raise UnknownLayoutError(
+                    f"the {TABS[tap][0].upper()} tab isn't where this integration "
+                    "expects it (different BRUNNER units or design, or a dialog is "
+                    "open); not tapping any further"
+                )
+            return False
+    vnc.tap(*tap, settle=settle)
+    return True
+
+
+def _tap_path(
+    host: str,
+    port: int,
+    taps: tuple[tuple[int, int], ...],
+    tab: tuple[int, int],
+    buttons: dict,
+    name: str,
+    settle: float,
+    on_capture: CaptureHook | None = None,
+) -> bool:
+    """Tap a sequence, one connection per tap; stop at a button that isn't there."""
+    for tap in taps:
+        with BrunnerVnc(host, port) as vnc:
+            if not _tap_checked(vnc, tap, tab, buttons, name, settle, on_capture):
+                return False
+    return True
 
 
 def _navigate_and_capture(
@@ -157,43 +239,50 @@ def _navigate_and_capture(
     taps: tuple[tuple[int, int], ...],
     settle: float,
     landmarks: dict,
+    buttons: dict,
     on_capture: CaptureHook | None = None,
-) -> tuple[Image.Image, bool]:
-    """Run a tap sequence and capture; if a landmark check fails, retry once.
+) -> tuple[Image.Image | None, bool]:
+    """Run a tap sequence and capture; if a check fails, retry twice.
 
     The first attempt watches for the screen on the connection that sent the
     last tap (still one tap per connection), so it goes as fast as the panel
-    draws. The retry takes the full ``screen.taps`` path with fixed waits.
+    draws. The retries take the full ``screen.taps`` path with fixed waits. Two of
+    them, because a live panel was seen dropping the same tap twice in a row.
 
-    Returns ``(image, confirmed)``. ``confirmed`` is False when the screen's
-    landmark never matched: the image is then some *other* screen, and reading
-    its regions would publish that screen's numbers under the wrong names.
+    Returns ``(image, confirmed)``. ``confirmed`` is False when a menu icon wasn't
+    where we expect it, or the screen's landmark never matched: the image is then
+    missing or some *other* screen, and reading its regions would publish that
+    screen's numbers under the wrong names.
     """
     name = screen.name
-    refs = _landmark_refs(landmarks, name)
-    if screen.landmark is None or not refs:
-        # Nothing to recognise the screen by, so only a fixed wait will do.
-        for tap in screen.taps:
-            tap_once(host, port, *tap, settle=settle)
-        return _grab(host, port, name, on_capture, _value_boxes(screen)), True
-
-    for tap in taps[:-1]:
-        tap_once(host, port, *tap, settle=settle)
-    with BrunnerVnc(host, port) as vnc:
-        vnc.tap(*taps[-1], settle=0)
-        image, ok = _wait_for_screen(vnc, screen, refs, full=on_capture is not None)
-    if on_capture is not None:
-        on_capture(name, image)
-    if ok:
-        return image, True
-
-    _LOGGER.debug("Brunner: wrong screen for %s, retrying slowly", name)
-    for tap in screen.taps:
-        tap_once(host, port, *tap, settle=settle)
-    boxes = [screen.landmark, *_value_boxes(screen)]
-    image = _grab(host, port, f"{name}_retry", on_capture, boxes)
-    if any(landmark_matches(image, screen.landmark, ref) for ref in refs):
-        return image, True
+    refs = _landmark_refs(landmarks, name) if screen.landmark is not None else []
+    boxes = _value_boxes(screen) + ([screen.landmark] if refs else [])
+    tab = screen.taps[0] if screen.taps else TAB_EOS
+    image = None
+    for attempt, path in enumerate((taps, screen.taps, screen.taps), start=1):
+        # Without a landmark there is nothing to watch for: use fixed waits.
+        watch = attempt == 1 and bool(refs) and bool(path)
+        lead = path[:-1] if watch else path
+        if not _tap_path(host, port, lead, tab, buttons, name, settle, on_capture):
+            _LOGGER.debug("Brunner: menu icon for %s not found (attempt %d)", name, attempt)
+            continue
+        if watch:
+            with BrunnerVnc(host, port) as vnc:
+                if not _tap_checked(vnc, path[-1], tab, buttons, name, 0, on_capture):
+                    _LOGGER.debug("Brunner: menu icon for %s not found", name)
+                    continue
+                image, ok = _wait_for_screen(vnc, screen, refs, full=on_capture is not None)
+            if on_capture is not None:
+                on_capture(name, image)
+        else:
+            label = name + ("", "_retry", "_retry2")[attempt - 1]
+            image = _grab(host, port, label, on_capture, boxes)
+            ok = not refs or any(
+                landmark_matches(image, screen.landmark, ref) for ref in refs
+            )
+        if ok:
+            return image, True
+        _LOGGER.debug("Brunner: wrong screen for %s (attempt %d)", name, attempt)
     _LOGGER.warning(
         "Brunner: screen %s not confirmed after retry; its values are skipped", name
     )
@@ -205,9 +294,9 @@ class Capture:
     """One screen's final frame, waiting to be read by :func:`parse_screens`."""
 
     screen: Screen | EnumScreen
-    image: Image.Image
-    # False when the landmark never matched: the frame shows some other screen,
-    # so its values must not be read.
+    image: Image.Image | None  # None if the screen was never reached
+    # False when a menu icon or the landmark never matched: the frame is missing
+    # or shows some other screen, so its values must not be read.
     confirmed: bool
 
 
@@ -229,11 +318,14 @@ def capture_screens(
 
     ``on_capture(label, image)`` gets these frames, in capture order: the
     screensaver check, the dialog checks and the last frame of each navigation
-    attempt (a retry is labelled ``<screen>_retry``). It runs while the panel is occupied, so it
+    attempt (retries are labelled ``<screen>_retry`` and ``<screen>_retry2``). If a button isn't where
+    we expect it, the frame showing that is added as ``<screen>_tabs`` or
+    ``<screen>_menu``. It runs while the panel is occupied, so it
     should return quickly. Without it only the parts of a screen that get read
     are fetched, which is much faster.
     """
     landmarks = load_landmarks()
+    buttons = load_buttons()
     # Only take over the panel while its screensaver is showing (nobody is using
     # it). Otherwise leave it alone; the coordinator retries shortly.
     if require_screensaver:
@@ -260,20 +352,23 @@ def capture_screens(
         raise ModalPresentError(
             "a dialog is open on the Brunner panel; skipping poll to avoid misreads"
         )
-    for tap in _HOME_TAPS:
-        tap_once(host, port, *tap, settle=0.5)
+    # Nothing has been tapped in the UI so far. From here on, every tab and menu
+    # icon is checked before it is tapped (see buttons.py).
+    _tap_path(host, port, _HOME_TAPS, TAB_EOS, buttons, "home", 0.5, on_capture)
     captures: list[Capture] = []
     for screen in screens:
         taps = screen.taps
         if captures and captures[-1].confirmed:
             taps = _taps_from(captures[-1].screen, screen)
         image, ok = _navigate_and_capture(
-            host, port, screen, taps, settle, landmarks, on_capture
+            host, port, screen, taps, settle, landmarks, buttons, on_capture
         )
         captures.append(Capture(screen, image, ok))
     # Return the panel to a neutral Home screen for the local user.
-    for tap in _HOME_TAPS:
-        tap_once(host, port, *tap, settle=0.3)
+    try:
+        _tap_path(host, port, _HOME_TAPS, TAB_EOS, buttons, "home", 0.3, on_capture)
+    except UnknownLayoutError:  # e.g. a dialog just opened; the frames are fine
+        _LOGGER.debug("Brunner: tabs not visible after the poll; not going Home")
     return captures
 
 
