@@ -12,7 +12,12 @@ from .coordinator import BrunnerCoordinator
 from .reader import screensaver_showing
 from .vnc import BrunnerVncError
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.IMAGE,
+]
 
 BrunnerConfigEntry = ConfigEntry[BrunnerCoordinator]
 

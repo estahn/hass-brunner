@@ -63,9 +63,8 @@ der sie entwickelt wurde.
 
 Werte, die eine Anlage nicht hat oder die auf ihren Bildschirmen an anderer
 Stelle stehen, erscheinen als *unbekannt* oder falsch. **Helfen Sie mit, Ihre
-Anlage zu unterstützen:** Schalten Sie das
-[Speichern von Screenshots](#fehlerbehebung) ein, lassen Sie eine Abfrage
-laufen und
+Anlage zu unterstützen:** [Nehmen Sie einen Screenshot](#screenshot-aufnehmen) von jedem Bildschirm
+auf und
 [eröffnen Sie einen Fehlerbericht](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
 mit den PNG-Dateien und dem, was auf jedem Bildschirm stehen sollte. Berichte
 auf Deutsch sind willkommen.
@@ -183,6 +182,16 @@ Touchdisplay steht, damit Sie vergleichen können.
 
 </details>
 
+<details>
+<summary><b>Diagnose</b>: 1 Taste, 1 Bild</summary>
+
+| Entität | |
+| --- | --- |
+| Screenshot aufnehmen | Speichert, was das Display gerade zeigt, siehe [unten](#screenshot-aufnehmen) |
+| Screenshot | Der letzte mit der Taste aufgenommene Screenshot |
+
+</details>
+
 Text-Sensoren (Status, Betriebsart, Abtauung, Ofenzustand) erkennen nur Zustände,
 die bisher erfasst wurden; andere erscheinen als *unbekannt*, bis sie ergänzt
 werden. [docs/sensor-map.md](docs/sensor-map.md) listet alle erfassten
@@ -234,6 +243,23 @@ bedient hat, werden nicht gespeichert. Bitte
 [eröffnen Sie einen Fehlerbericht](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
 mit der PNG-Datei des betroffenen Bildschirms und schalten Sie die Option danach
 wieder aus.
+
+### Screenshot aufnehmen
+
+So halten Sie einen beliebigen Bildschirm fest, auch einen, den die Integration
+nicht besucht:
+
+1. Öffnen Sie den Bildschirm auf dem Touchdisplay.
+2. Drücken Sie, bevor der Bildschirmschoner startet (oft nach einer Minute), in
+   Home Assistant auf der Geräteseite **Brunner Heating** die Taste
+   **Screenshot aufnehmen** (am besten mit dem Handy).
+3. Öffnen Sie die Entität **Screenshot**, um das Bild zu sehen und zu speichern.
+
+Dabei wird nur das Bild kopiert und nie etwas auf dem Display angetippt. Jeder
+Screenshot bleibt außerdem als PNG-Datei unter
+`/config/brunner_screenshots/<entry id>/manual/` erhalten. Die Taste funktioniert
+auch, wenn die Integration Ihr Display nicht erkennt. Während einer Abfrage zeigt
+sie stattdessen einen Fehler, weil die Abfrage gerade die Bildschirme wechselt.
 
 **Im Protokoll steht *display layout not recognised*.** Die Reiter Ihres Displays
 unterscheiden sich von den bekannten, oder ein Dialog war geöffnet. Die
