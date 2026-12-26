@@ -38,7 +38,13 @@ from .const import (
 from .counters import guard_counters
 from .enums import EnumMatcher
 from .ocr import GlyphOcr
-from .reader import ModalPresentError, PanelInUseError, read_all, screensaver_showing
+from .reader import (
+    ModalPresentError,
+    PanelInUseError,
+    UnknownLayoutError,
+    read_all,
+    screensaver_showing,
+)
 from .screenshots import OUTCOME_OK, OUTCOME_PANEL_IN_USE, RunRecorder
 from .vnc import BrunnerVncError
 
@@ -146,6 +152,9 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             # A dialog is open on the panel: keep the last values and mark the
             # entities unavailable rather than publishing frozen-frame garbage.
             raise UpdateFailed(str(err)) from err
+        except UnknownLayoutError as err:
+            outcome, error = "unknown_layout", str(err)
+            raise UpdateFailed(f"Brunner display layout not recognised: {err}") from err
         except BrunnerVncError as err:
             outcome, error = "vnc_error", str(err)
             raise UpdateFailed(f"Brunner display unreachable: {err}") from err
