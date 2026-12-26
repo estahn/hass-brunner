@@ -10,6 +10,10 @@ body:
         screenshots of every poll* under *Settings → Devices & services →
         Brunner Heating → Configure*, wait for one poll, and attach the PNG of
         the affected screen from `/config/brunner_screenshots/`.
+
+        For a **screen the integration doesn't read yet**, open it on the display,
+        press *Take screenshot* on the *Brunner Heating* device page, and attach
+        the picture from the *Screenshot* entity.
   - type: textarea
     id: what
     attributes:

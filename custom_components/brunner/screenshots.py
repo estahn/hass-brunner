@@ -7,16 +7,21 @@ the outcome and the values read. Only the newest ``retention`` run folders are
 kept. Runs that stop at once because someone is using the panel only record a
 single screensaver frame and come every minute, so their folders are dropped.
 
+Screenshots taken with the button go to the ``manual`` folder next to the runs and
+are never pruned.
+
 No package-relative imports, so tests can load it standalone.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
 import re
 import shutil
+from dataclasses import dataclass
 from datetime import datetime
 
 from PIL import Image
@@ -29,6 +34,33 @@ _SAFE_LABEL_RE = re.compile(r"[^A-Za-z0-9_.@-]+")
 
 OUTCOME_OK = "ok"
 OUTCOME_PANEL_IN_USE = "panel_in_use"
+
+
+MANUAL_DIR = "manual"
+
+
+@dataclass(frozen=True)
+class Screenshot:
+    """One screenshot taken by hand."""
+
+    png: bytes
+    taken: datetime
+
+
+def save_manual(base_dir: str, image: Image.Image, taken: datetime) -> Screenshot:
+    """Save a screenshot taken by hand as ``manual/<time>.png``. Raises OSError."""
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    folder = os.path.join(base_dir, MANUAL_DIR)
+    os.makedirs(folder, exist_ok=True)
+    stamp = taken.strftime("%Y%m%d-%H%M%S")
+    path, n = os.path.join(folder, f"{stamp}.png"), 2
+    while os.path.exists(path):
+        path = os.path.join(folder, f"{stamp}-{n}.png")
+        n += 1
+    with open(path, "wb") as fh:
+        fh.write(buffer.getvalue())
+    return Screenshot(buffer.getvalue(), taken)
 
 
 class RunRecorder:
