@@ -48,8 +48,18 @@ der sie entwickelt wurde.
 | Anlage | Status |
 | --- | --- |
 | Wärmepumpe BWP 13 green, Kachelofen EOS, BHZ, Solar-PV, ein Heizkreis; Touchdisplay auf Deutsch und Englisch | ✅ Täglich getestet |
-| Andere BWP-Modelle, andere Geräte, weitere Heizkreise | ❓ Ungetestet: funktioniert vermutlich teilweise |
-| Andere Display-Firmware oder Sprachen | ❓ Ungetestet |
+| Dunkles Design (Touchdisplay 2.0), BWP 9, ohne Solar-PV, zwei Heizkreise (der erste wird gelesen) | 🧪 Anhand von Screenshots von Nutzern umgesetzt, noch nicht an einem echten Display bestätigt; Energiewerte der Wärmepumpe fehlen eventuell |
+| Andere BWP-Modelle, andere Geräte | ❓ Ungetestet: funktioniert eventuell nur teilweise oder gar nicht |
+| Andere Display-Firmware oder andere Sprachen | ❓ Ungetestet: funktioniert eventuell gar nicht |
+
+> [!WARNING]
+> Die Integration tippt feste Positionen auf dem Display an. Bei einer anderen
+> Anlage kann dort eine andere Schaltfläche liegen, zum Beispiel der Abgastest.
+> Deshalb prüft sie jeden Reiter und jedes Menüsymbol vor dem Antippen und lässt
+> das Display in Ruhe, wenn die Reiter nicht die bekannten sind. Schaltflächen
+> *innerhalb* eines Bildschirms werden nicht geprüft. Weicht Ihre Anlage von der
+> getesteten ab, bleiben Sie bei der ersten Abfrage am Display und deaktivieren
+> Sie die Integration, falls etwas Unerwartetes passiert.
 
 Werte, die eine Anlage nicht hat oder die auf ihren Bildschirmen an anderer
 Stelle stehen, erscheinen als *unbekannt* oder falsch. **Helfen Sie mit, Ihre
@@ -200,7 +210,8 @@ kein Modbus. Diese Integration liest den Bildschirm daher so, wie Sie es tun
 würden:
 
 1. Verbindung zum Display über VNC (ein kleiner, reiner Python-Client),
-2. Antippen bis zum jeweiligen Bildschirm,
+2. Antippen bis zum jeweiligen Bildschirm, wobei jeder Reiter und jedes
+   Menüsymbol vorher geprüft wird,
 3. Bildschirm erfassen und die Zahlen an bekannten Positionen mit einer
    mitgelieferten Ziffernerkennung lesen,
 4. als Home-Assistant-Entitäten veröffentlichen.
@@ -223,6 +234,12 @@ bedient hat, werden nicht gespeichert. Bitte
 [eröffnen Sie einen Fehlerbericht](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
 mit der PNG-Datei des betroffenen Bildschirms und schalten Sie die Option danach
 wieder aus.
+
+**Im Protokoll steht *display layout not recognised*.** Die Reiter Ihres Displays
+unterscheiden sich von den bekannten, oder ein Dialog war geöffnet. Die
+Integration hat nichts weiter angetippt, und die Entitäten sind nicht verfügbar.
+Tritt das dauerhaft auf, wird Ihre Anlage noch nicht unterstützt: siehe
+[Unterstützte Anlagen](#unterstützte-anlagen).
 
 **Sensoren zeigen nach einem Neustart *unbekannt*.** Die erste Abfrage wartet,
 bis niemand das Display bedient. Die Werte erscheinen nach der ersten
@@ -247,6 +264,6 @@ und in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Haftungsausschluss
 
 Inoffiziell und nicht mit der Ulrich Brunner GmbH verbunden. Die Integration
-liest nur Werte und ändert keine Einstellungen; die Nutzung erfolgt auf eigene
-Gefahr. „BRUNNER“, „myBRUNNER“, „BWP“, „EOS“ und „BHZ“ sind Marken ihres
+liest nur Werte und soll keine Einstellungen ändern, bedient dafür aber das
+Display durch Antippen; die Nutzung erfolgt auf eigene Gefahr. „BRUNNER“, „myBRUNNER“, „BWP“, „EOS“ und „BHZ“ sind Marken ihres
 Inhabers.

@@ -17,8 +17,7 @@ How it works:
    bundled digit templates by nearest sum-of-squared-difference.
 
 Templates live in ``glyphs.npz`` next to this file and are produced by
-``scripts/train_glyphs.py`` from live captures. A digit may have several
-templates (bold and thin fonts differ too much to average). The matcher is deliberately
+``scripts/train_glyphs.py`` from live captures. The matcher is deliberately
 scoped to numbers: units and labels are known from the region definition, so
 they are never OCR'd.
 """
@@ -35,6 +34,9 @@ from PIL import Image
 GLYPH_H = 24
 GLYPH_W = 16
 _INK_THRESHOLD = 0.35  # fraction of a column that must be ink to count as a stroke
+# Brightness range (0..255) below which a crop is empty background: the dark
+# design's shaded panels vary by up to ~50, text differs from them by 150+.
+_MIN_CONTRAST = 80
 
 
 @dataclass
@@ -49,10 +51,12 @@ class GlyphOcr:
     """Reads numeric strings from screen regions using bundled templates."""
 
     def __init__(self, templates: dict[str, np.ndarray]) -> None:
-        # templates: key -> float32 [GLYPH_H, GLYPH_W] in [0,1]. The key's first
-        # character is the digit; "9_1", "9_2"... are further shapes of a '9'.
+        # templates: char -> float32 [GLYPH_H, GLYPH_W] in [0,1]. A digit that looks
+        # different in another weight or size has extra ones, as "<char>@<variant>".
         self._chars = [key[0] for key in templates]
-        self._stack = np.stack(list(templates.values())) if templates else None
+        self._stack = (
+            np.stack(list(templates.values())) if templates else None
+        )
 
     @classmethod
     def load(cls, path: str | None = None) -> GlyphOcr:
@@ -84,8 +88,8 @@ class GlyphOcr:
         """Return the first whitespace-delimited number token in ``box``.
 
         Values are rendered as ``<number> <unit>`` (e.g. ``43 °C``), so the
-        unit is dropped by splitting glyphs into words on wide gaps and keeping
-        the first word that contains a digit.
+        unit is dropped by splitting glyphs into words and keeping the first
+        word that contains a digit.
         """
         binary = self._binarise(image.crop(box), invert)
         glyphs = _segment(binary)
@@ -94,7 +98,13 @@ class GlyphOcr:
         # Reference glyph height = tallest glyph (the digits); decimals/minus are
         # judged small relative to it, independent of box padding or font size.
         ref_h = max(g.bitmap.shape[0] for g in glyphs)
-        gap_limit = max(4.0, ref_h * 0.6)
+        # The gap alone can't end the number: "1 7" in "17" is as far apart as the
+        # "7" and "l" in "17 l/min". But every unit starts with a letter (k, l, b)
+        # that is taller than the digits, or with a degree sign.
+        first = next(g for g in glyphs if g.bitmap.shape[0] >= ref_h * 0.7)
+        digit_h = first.bitmap.shape[0]
+        gap_limit = max(4.0, digit_h * 0.9)
+        unit_gap = digit_h * 0.3
         current: list[str] = []
         prev_x1: int | None = None
 
@@ -102,21 +112,46 @@ class GlyphOcr:
             token = "".join(current)
             return token if any(c.isdigit() for c in token) else None
 
+        top = min(g.y0 for g in glyphs if g.bitmap.shape[0] >= ref_h * 0.7)
         for g in glyphs:
-            if prev_x1 is not None and (g.x0 - prev_x1) > gap_limit:
+            if _is_degree_sign(g, ref_h, top):  # starts the unit
                 done = flush()
                 if done is not None:
                     return done
                 current = []
-            current.append(self._classify(g, ref_h))
+                prev_x1 = g.x1
+                continue
+            gap = g.x0 - prev_x1 if prev_x1 is not None else 0
+            starts_unit = g.y0 < first.y0 and g.bitmap.shape[0] > digit_h
+            if gap > gap_limit or (gap >= unit_gap and starts_unit):
+                done = flush()
+                if done is not None:
+                    return done
+                current = []
+            # Relative to the digits, not a taller unit letter: a small '4' is only
+            # just wider than a '1'.
+            current.append(self._classify(g, digit_h))
             prev_x1 = g.x1
         done = flush()
         return done if done is not None else ""
+
+    def has_degree_sign(
+        self, image: Image.Image, box: tuple[int, int, int, int], invert: bool = False
+    ) -> bool:
+        """True if ``box`` holds a temperature ("34 °C") rather than, say, kW."""
+        glyphs = _segment(self._binarise(image.crop(box), invert))
+        if not glyphs:
+            return False
+        ref_h = max(g.bitmap.shape[0] for g in glyphs)
+        top = min(g.y0 for g in glyphs if g.bitmap.shape[0] >= ref_h * 0.7)
+        return any(_is_degree_sign(g, ref_h, top) for g in glyphs)
 
     # -- internals -----------------------------------------------------------
     @staticmethod
     def _binarise(crop: Image.Image, invert: bool) -> np.ndarray:
         arr = np.asarray(crop.convert("L"), dtype=np.float32)
+        if arr.max() - arr.min() < _MIN_CONTRAST:
+            return np.zeros(arr.shape, dtype=bool)
         # Otsu-ish: midpoint between min and max is plenty for this UI.
         thr = (arr.min() + arr.max()) / 2.0
         ink = arr < thr  # dark is ink
@@ -150,6 +185,13 @@ class GlyphOcr:
         norm = _normalise(g.bitmap)
         diffs = ((self._stack - norm) ** 2).sum(axis=(1, 2))
         return self._chars[int(diffs.argmin())]
+
+
+def _is_degree_sign(g: _Glyph, ref_h: int, top: int) -> bool:
+    """A small glyph hanging from the top of the line (separators sit at the
+    bottom, a minus sign in the middle)."""
+    h = g.bitmap.shape[0]
+    return ref_h * 0.25 <= h <= ref_h * 0.6 and g.y0 <= top + ref_h * 0.15
 
 
 def _bottom_centroid(bitmap: np.ndarray) -> float:

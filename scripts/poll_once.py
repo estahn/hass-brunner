@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
 """Run one full navigation+OCR poll against a live Brunner touchdisplay.
 
-Usage: python scripts/poll_once.py <host> [port]
-Standalone (no Home Assistant). Optionally dumps each visited screen to scratch/.
+Usage: python scripts/poll_once.py <host> [port] [--dump]
+
+Standalone (no Home Assistant). Runs the integration's own reader, so it
+stops if the panel is in use or its layout isn't known.
+--dump saves every captured frame to scratch/.
 """
 
 from __future__ import annotations
 
+import importlib
 import os
 import sys
+import types
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "custom_components", "brunner")
-)
-import enums as _enums  # noqa: E402
-import ocr as _ocr  # noqa: E402
-import regions as _regions  # noqa: E402
-import vnc as _vnc  # noqa: E402
+BRUNNER = os.path.join(os.path.dirname(__file__), "..", "custom_components", "brunner")
 
-# reader.py uses relative imports; replicate its logic here without the package.
-from PIL import Image  # noqa: E402
+
+def _load(name: str):
+    """Import a module of the integration without its __init__.py (needs HA)."""
+    if "brunner" not in sys.modules:
+        pkg = types.ModuleType("brunner")
+        pkg.__path__ = [BRUNNER]
+        sys.modules["brunner"] = pkg
+    return importlib.import_module(f"brunner.{name}")
 
 
 def main() -> None:
@@ -29,46 +34,27 @@ def main() -> None:
         sys.exit(2)
     host = args[0]
     port = int(args[1]) if len(args) > 1 else 5900
-    dump = "--dump" in sys.argv
-    O = _ocr.GlyphOcr.load(
-        os.path.join(
-            os.path.dirname(__file__), "..", "custom_components", "brunner", "glyphs.npz"
+    reader = _load("reader")
+
+    def save(label, image):
+        os.makedirs("scratch", exist_ok=True)
+        image.save(f"scratch/poll_{label}.png")
+
+    try:
+        values = reader.read_all(
+            host,
+            port,
+            _load("ocr").GlyphOcr.load(),
+            _load("enums").EnumMatcher.load(),
+            on_capture=save if "--dump" in sys.argv else None,
         )
-    )
-    E = _enums.EnumMatcher.load(
-        os.path.join(
-            os.path.dirname(__file__), "..", "custom_components", "brunner",
-            "enum_templates.npz",
-        )
-    )
-    values: dict[str, object] = {}
-    for tap in ((230, 465), (40, 45)):
-        _vnc.tap_once(host, port, *tap, settle=0.5)
-    for screen in _regions.SCREENS:
-        for tap in screen.taps:
-            _vnc.tap_once(host, port, *tap, settle=1.0)
-        fr = _vnc.capture_once(host, port)
-        im = Image.frombytes("RGB", (fr.width, fr.height), fr.rgb)
-        if dump:
-            im.save(f"scratch/poll_{screen.name}.png")
-        for r in screen.regions:
-            values[r.key] = O.read_number(im, r.box, r.invert)
-        for er in screen.enum_regions:
-            values[er.key] = E.match(im, er.box, er.field)
-    for screen in _regions.ENUM_SCREENS:
-        for tap in screen.taps:
-            _vnc.tap_once(host, port, *tap, settle=1.0)
-        fr = _vnc.capture_once(host, port)
-        im = Image.frombytes("RGB", (fr.width, fr.height), fr.rgb)
-        if dump:
-            im.save(f"scratch/poll_{screen.name}.png")
-        for r in screen.regions:
-            values[r.key] = E.match(im, r.box, r.field)
-    fr_ = values.get("bwp_flow_rate") or 0
-    hp_ = values.get("bwp_heating_power") or 0
-    values["bwp_running"] = bool(fr_ > 0 or hp_ > 0)
-    for tap in ((230, 465), (40, 45)):
-        _vnc.tap_once(host, port, *tap, settle=0.3)
+    except (
+        reader.ModalPresentError,
+        reader.PanelInUseError,
+        reader.UnknownLayoutError,
+        _load("vnc").BrunnerVncError,
+    ) as err:
+        sys.exit(f"not read: {err}")
     width = max(len(k) for k in values)
     for k, val in values.items():
         print(f"  {k:<{width}}  {val}")

@@ -7,21 +7,24 @@ live display (see scripts/poll_once.py).
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 
 from PIL import Image
 
+from .buttons import TABS, find_icon, is_icon, load_buttons, tab_active, tab_visible
 from .enums import EnumMatcher, landmark_matches, load_landmarks
 from .ocr import GlyphOcr
-from .regions import ENUM_SCREENS, SCREENS, EnumScreen, Screen
+from .regions import ENUM_SCREENS, SCREENS, TAB_EOS, EnumScreen, Region, Screen
 from .screensaver import is_screensaver
+from .theme import as_light, is_connecting, is_dark
 from .vnc import capture_once, tap_once
 
 _LOGGER = logging.getLogger(__name__)
 
 # Home baseline: tap Home on the EOS tab so every screen's tap sequence starts
 # from a known place.
-_HOME_TAPS = ((230, 465), (40, 45))
+_HOME_ICON = (40, 45)
 
 # A PIN / setpoint keypad dialog left open on the panel overlays every screen and
 # swallows navigation taps, so the poller would capture a frozen frame and OCR
@@ -36,6 +39,12 @@ MODAL_THRESHOLD = 0.03
 _MODAL_ESC_TAP = (410, 412)
 
 
+# While the panel shows "connecting", and for a moment after, it ignores tab taps.
+# Look again this often, this many times, before giving up on it.
+_WAIT_STEP = 1.0
+_CONNECTING_TRIES = 10
+_TAB_TRIES = 4
+
 # Only scan while the clock screensaver is up (see screensaver.py).
 # The first touch on the screensaver only wakes the panel. Tap the harmless EOS
 # tab (the same tap the home baseline starts with) so a tap that *does* reach the
@@ -45,6 +54,10 @@ _WAKE_TAP = (230, 465)
 
 class ModalPresentError(RuntimeError):
     """A blocking dialog is open on the panel and could not be dismissed."""
+
+
+class UnknownLayoutError(RuntimeError):
+    """The panel's tabs aren't the ones we know, so tapping would be guesswork."""
 
 
 class PanelInUseError(RuntimeError):
@@ -63,6 +76,7 @@ def _landmark_refs(landmarks: dict, name: str) -> list:
 
 
 def _modal_present(image: Image.Image, landmarks: dict) -> bool:
+    image = as_light(image)
     return any(
         landmark_matches(image, MODAL_LANDMARK_BOX, ref, threshold=MODAL_THRESHOLD)
         for ref in _landmark_refs(landmarks, MODAL_LANDMARK_KEY)
@@ -81,24 +95,122 @@ def _grab(host: str, port: int, label: str, on_capture: CaptureHook | None) -> I
     return image
 
 
-def _navigate_and_capture(
-    host, port, taps, settle, landmark_box, landmarks, name, on_capture=None
-):
-    """Run a tap sequence and capture; if a landmark check fails, retry once.
+def _grab_until(host, port, label, on_capture, tries, accept):
+    """Capture until ``accept(image)``, at most ``tries`` times. Only the last
+    frame is handed to ``on_capture``."""
+    for attempt in range(1, tries + 1):
+        image = _grab(host, port, label, None)
+        if accept(image) or attempt == tries:
+            break
+        time.sleep(_WAIT_STEP)
+    if on_capture is not None:
+        on_capture(label, image)
+    return image
 
-    Returns ``(image, confirmed)``. ``confirmed`` is False when the screen's
-    landmark never matched: the image is then some *other* screen, and reading
-    its regions would publish that screen's numbers under the wrong names.
+
+def _read_region(ocr: GlyphOcr, image: Image.Image, dark: bool, region: Region):
+    invert = region.invert or (dark and not region.inset)
+    if region.not_celsius:
+        x0, y0, x1, y1 = region.box
+        if ocr.has_degree_sign(image, (x0, y0, x1 + 30, y1), invert):
+            return None
+    num = ocr.read_number(image, region.box, invert, region.thousands)
+    return round(num * region.scale, 2) if num is not None else None
+
+
+def _tap_tab(host, port, tab, image, buttons, label, settle, on_capture=None):
+    """Tap a bottom tab, but only if it is where we expect it.
+
+    ``image`` is the latest frame (the tabs look the same on every screen).
+    Returns the frame after the tap, which may still show another tab if the panel
+    ignored it. Raises UnknownLayoutError, without tapping, if the tab isn't there.
+    """
+    if is_connecting(image):
+        image = _grab_until(
+            host, port, f"{label}_connecting", on_capture, _CONNECTING_TRIES,
+            lambda im: not is_connecting(im),
+        )
+    if not tab_visible(image, tab, buttons):
+        # Look again before giving up: the frame may be from mid-transition.
+        time.sleep(settle)
+        image = _grab(host, port, f"{label}_tabs", on_capture)
+        if not tab_visible(image, tab, buttons):
+            raise UnknownLayoutError(
+                f"the {TABS[tab][0].upper()} tab isn't where this integration expects "
+                "it (different BRUNNER units or design, or a dialog is open); not "
+                "tapping any further"
+            )
+    tap_once(host, port, *tab, settle=settle)
+    return _grab_until(
+        host, port, f"{label}_menu", on_capture, _TAB_TRIES,
+        lambda im: tab_active(im, tab, buttons),
+    )
+
+
+def _go_home(host, port, image, buttons, settle, on_capture=None):
+    """Leave the panel on the EOS tab's Home screen. Returns the latest frame."""
+    image = _tap_tab(host, port, TAB_EOS, image, buttons, "home", settle, on_capture)
+    home = find_icon(image, TAB_EOS, _HOME_ICON, buttons)
+    if home is not None:
+        tap_once(host, port, *home, settle=settle)
+    return image
+
+
+def _run_taps(host, port, taps, image, buttons, name, settle, on_capture=None):
+    """Run a screen's tap sequence, checking each tab and menu icon first.
+
+    A menu icon that moved is tapped where it is now. Returns ``(image, done)``.
+    ``done`` is False if the panel didn't switch to the tab or its menu doesn't
+    have the icon; the rest of the sequence is then not tapped.
+    """
+    tab = None
+    for tap in taps:
+        if tap in TABS:
+            tab = tap
+            image = _tap_tab(host, port, tab, image, buttons, name, settle, on_capture)
+            if not tab_active(image, tab, buttons):
+                return image, False
+            continue
+        if is_icon(tap):
+            tap = find_icon(image, tab, tap, buttons) if tab is not None else None
+            if tap is None:
+                return image, False
+        tap_once(host, port, *tap, settle=settle)
+    return image, True
+
+
+def _navigate_and_capture(
+    host, port, taps, settle, landmark_box, landmarks, name, image, buttons,
+    on_capture=None,
+):
+    """Run a tap sequence and capture; if a check fails, retry once.
+
+    ``image`` is the latest frame, used to check the first button.
+
+    Returns ``(image, confirmed)``. ``confirmed`` is False when a menu icon wasn't
+    found, or the screen's landmark never matched: the image is then
+    some *other* screen, and reading its regions would publish that screen's
+    numbers under the wrong names.
     """
     refs = _landmark_refs(landmarks, name)
     for attempt in (1, 2):
-        for tap in taps:
-            tap_once(host, port, *tap, settle=settle)
+        image, done = _run_taps(
+            host, port, taps, image, buttons, name, settle, on_capture
+        )
+        if not done:
+            _LOGGER.debug(
+                "Brunner: menu icon for %s not found (attempt %d)", name, attempt
+            )
+            continue
         label = name if attempt == 1 else f"{name}_retry"
         image = _grab(host, port, label, on_capture)
         if landmark_box is None or not refs:
             return image, True
-        if any(landmark_matches(image, landmark_box, ref) for ref in refs):
+        view = as_light(image)
+        # A dialog only dims the screen behind it, so the landmark can still match.
+        if not _modal_present(image, landmarks) and any(
+            landmark_matches(view, landmark_box, ref) for ref in refs
+        ):
             return image, True
         _LOGGER.debug("Brunner: wrong screen for %s (attempt %d), retrying", name, attempt)
     _LOGGER.warning(
@@ -125,11 +237,14 @@ def read_all(
     derived ``bwp_running`` bool). Unreadable regions map to None.
 
     ``on_screen(name, image)`` gets the final frame of each screen read.
-    ``on_capture(label, image)`` gets *every* frame, in capture order: the
-    screensaver check, the dialog checks and each navigation attempt (a retry
-    is labelled ``<screen>_retry``). Used to save screenshots per run.
+    ``on_capture(label, image)`` gets every frame acted on, in capture order: the
+    screensaver check, the dialog checks, the menu of each tab tapped
+    (``<screen>_menu``), a wait for the panel to connect
+    (``<screen>_connecting``) and each navigation attempt (a retry is labelled
+    ``<screen>_retry``). Used to save screenshots per run.
     """
     landmarks = load_landmarks()
+    buttons = load_buttons()
     values: dict[str, object] = {}
     # Only take over the panel while its screensaver is showing (nobody is using
     # it). Otherwise leave it alone; the coordinator retries shortly.
@@ -155,38 +270,34 @@ def read_all(
         raise ModalPresentError(
             "a dialog is open on the Brunner panel; skipping poll to avoid misreads"
         )
-    for tap in _HOME_TAPS:
-        tap_once(host, port, *tap, settle=0.5)
+    # Nothing has been tapped in the UI so far. From here on, every tab and menu
+    # icon is checked before it is tapped (see buttons.py).
+    image = _go_home(host, port, image, buttons, 0.5, on_capture)
     for screen in screens:
         image, ok = _navigate_and_capture(
             host, port, screen.taps, settle, screen.landmark, landmarks, screen.name,
-            on_capture,
+            image, buttons, on_capture,
         )
         if on_screen is not None:
             on_screen(screen.name, image)
+        dark, view = is_dark(image), as_light(image)
         for region in screen.regions:
-            num = (
-                ocr.read_number(image, region.box, region.invert, region.thousands)
-                if ok
-                else None
-            )
-            values[region.key] = (
-                round(num * region.scale, 2) if num is not None else None
-            )
+            values[region.key] = _read_region(ocr, image, dark, region) if ok else None
         if enum_matcher is not None:
             for er in screen.enum_regions:
-                values[er.key] = enum_matcher.match(image, er.box, er.field) if ok else None
+                values[er.key] = enum_matcher.match(view, er.box, er.field) if ok else None
     if enum_matcher is not None:
         for screen in enum_screens:
             image, ok = _navigate_and_capture(
                 host, port, screen.taps, settle, screen.landmark, landmarks, screen.name,
-                on_capture,
+                image, buttons, on_capture,
             )
             if on_screen is not None:
                 on_screen(screen.name, image)
+            view = as_light(image)
             for region in screen.regions:
                 values[region.key] = (
-                    enum_matcher.match(image, region.box, region.field) if ok else None
+                    enum_matcher.match(view, region.box, region.field) if ok else None
                 )
     # Derived: the heat pump is running when it moves water / makes heat. This is
     # more reliable than OCR'ing the tiny fan/compressor pills.
@@ -203,6 +314,8 @@ def read_all(
         bool(stove_p > 0) if isinstance(stove_p, (int, float)) else None
     )
     # Return the panel to a neutral Home screen for the local user.
-    for tap in _HOME_TAPS:
-        tap_once(host, port, *tap, settle=0.3)
+    try:
+        _go_home(host, port, image, buttons, 0.3, on_capture)
+    except UnknownLayoutError:  # e.g. a dialog just opened; the values are fine
+        _LOGGER.debug("Brunner: tabs not visible after the poll; not going Home")
     return values

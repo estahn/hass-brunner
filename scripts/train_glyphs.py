@@ -6,6 +6,8 @@ from live screen captures, then stores height-normalised bitmaps that the
 runtime matcher (custom_components/brunner/ocr.py) compares against. Tesseract is
 therefore needed only to train; the shipped integration needs just Pillow+numpy.
 
+--variants-only refreshes just VARIANTS (no Tesseract or live captures needed).
+
 Usage: run from the repo root inside the venv after capturing screens into
 scratch/. Edit SAMPLES to point at regions whose digits you can read.
 """
@@ -53,20 +55,26 @@ PINNED = [
     ("docs/screens/system-overview-9c.png", (263, 345, 305, 362), True, 1, "9"),
 ]
 
-# Extra templates, stored next to the averaged one as "<char>_<n>". Same format
-# as PINNED. The '9' above is bold; the thin 9 of the regular font is far enough
-# from it to lose to '0' or '5'. The panel draws that thin 9 in only a few pixel
-# shapes (font size x position on the pixel grid), so each is kept as is:
-# averaging them, or mixing them into the bold template, blurs them again.
+
+# Extra templates next to the main one, for a weight or size it doesn't cover:
+# (variant key, png, box, invert, glyph index within the box). The '9' above is
+# bold; a regular 9 was read as 0 (991 -> 091, 59,7 -> 50,7) or 5 (3,9 -> 3,5).
 VARIANTS = [
-    # 10 px digits
-    ("docs/screens/bwp-consumption-991-de.png", (480, 328, 574, 348), False, 0, "9"),
-    ("docs/screens/bwp-consumption-991-de.png", (480, 328, 574, 348), False, 1, "9"),
-    ("docs/screens/eos-stove-nines-de.png", (28, 360, 120, 380), False, 3, "9"),
-    # 9 px digits
-    ("docs/screens/eos-stove-nines-de.png", (293, 196, 322, 212), False, 2, "9"),
-    ("docs/screens/eos-stove-de.png", (293, 196, 322, 212), False, 0, "9"),
+    ("9@regular", "docs/screens/bwp-consumption-991-de.png", (480, 328, 574, 348), False, 0),
+    # The bold '1' of the small setpoint fields was read as 3 (17 -> 37).
+    ("1@bold-small", "docs/screens/heating-circuit-1a.png", (260, 328, 305, 350), False, 0),
+    # The same regular 9 one pixel-grid step over (16,9 / 49,8): only just beat 0.
+    ("9@regular-shifted", "docs/screens/eos-stove-nines-de.png", (28, 360, 120, 380), False, 3),
+    ("9@small", "docs/screens/eos-stove-9-de.png", (293, 196, 322, 212), False, 2),
 ]
+
+
+def variant_templates() -> dict[str, np.ndarray]:
+    out = {}
+    for key, png, box, invert, idx in VARIANTS:
+        ink = binarise(Image.open(png).crop(box), invert)
+        out[key] = normalise(_ocr._segment(ink)[idx].bitmap).astype(np.float32)
+    return out
 
 
 def binarise(crop: Image.Image, invert: bool) -> np.ndarray:
@@ -111,12 +119,14 @@ def char_boxes(crop: Image.Image) -> list[tuple[str, int, int, int, int]]:
         return res
 
 
-def pinned_glyph(png, box, invert, idx) -> np.ndarray:
-    ink = binarise(Image.open(png).crop(box), invert)
-    return normalise(_ocr._segment(ink)[idx].bitmap)
-
-
 def main() -> None:
+    out = "custom_components/brunner/glyphs.npz"
+    if "--variants-only" in sys.argv:  # keep the other templates as they are
+        with np.load(out) as data:
+            kept = {k: data[k] for k in data.files if "@" not in k}
+        np.savez_compressed(out, **kept, **variant_templates())
+        print(f"updated the variants in {out}")
+        return
     samples: dict[str, list[np.ndarray]] = {}
     for png, box, invert in SAMPLES:
         if not os.path.exists(png):
@@ -138,7 +148,9 @@ def main() -> None:
 
     pinned: dict[str, list[np.ndarray]] = {}
     for png, box, invert, idx, ch in PINNED:
-        pinned.setdefault(ch, []).append(pinned_glyph(png, box, invert, idx))
+        ink = binarise(Image.open(png).crop(box), invert)
+        g = _ocr._segment(ink)[idx]
+        pinned.setdefault(ch, []).append(normalise(g.bitmap))
     samples.update(pinned)
 
     templates: dict[str, np.ndarray] = {}
@@ -152,12 +164,7 @@ def main() -> None:
     if missing:
         print(f"!! MISSING digits: {missing!r}")
 
-    counts: dict[str, int] = {}
-    for png, box, invert, idx, ch in VARIANTS:
-        counts[ch] = counts.get(ch, 0) + 1
-        templates[f"{ch}_{counts[ch]}"] = pinned_glyph(png, box, invert, idx)
-
-    out = "custom_components/brunner/glyphs.npz"
+    templates.update(variant_templates())
     np.savez_compressed(out, **templates)
     print(f"wrote {out} ({len(templates)} templates)")
 
