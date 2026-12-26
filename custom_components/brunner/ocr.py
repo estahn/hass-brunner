@@ -17,7 +17,8 @@ How it works:
    bundled digit templates by nearest sum-of-squared-difference.
 
 Templates live in ``glyphs.npz`` next to this file and are produced by
-``scripts/train_glyphs.py`` from live captures. The matcher is deliberately
+``scripts/train_glyphs.py`` from live captures. A digit may have several
+templates (bold and thin fonts differ too much to average). The matcher is deliberately
 scoped to numbers: units and labels are known from the region definition, so
 they are never OCR'd.
 """
@@ -48,11 +49,10 @@ class GlyphOcr:
     """Reads numeric strings from screen regions using bundled templates."""
 
     def __init__(self, templates: dict[str, np.ndarray]) -> None:
-        # templates: char -> float32 [GLYPH_H, GLYPH_W] in [0,1]
-        self._chars = list(templates.keys())
-        self._stack = (
-            np.stack([templates[c] for c in self._chars]) if templates else None
-        )
+        # templates: key -> float32 [GLYPH_H, GLYPH_W] in [0,1]. The key's first
+        # character is the digit; "9_1", "9_2"... are further shapes of a '9'.
+        self._chars = [key[0] for key in templates]
+        self._stack = np.stack(list(templates.values())) if templates else None
 
     @classmethod
     def load(cls, path: str | None = None) -> GlyphOcr:

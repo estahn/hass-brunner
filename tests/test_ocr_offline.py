@@ -73,6 +73,16 @@ CASES = [
     ("brunner-eos.png", (249, 145, 345, 180), False, 246.0),
     ("eos-stove.png", (249, 145, 345, 180), False, 151.0),
     ("eos-stove.png", (28, 360, 120, 380), False, 40.1),
+    # Thin (non-bold) '9' used to read as '0' (10 px font) or '5'/'0' (9 px).
+    ("eos-stove-nines-de.png", (293, 196, 322, 212), False, 2.9),  # was 2.5
+    ("eos-stove-nines-de.png", (28, 360, 120, 380), False, 16.9),  # was 16.0
+    ("eos-stove-nines-de.png", (249, 145, 345, 180), False, 150.0),
+    ("brunner-eos.png", (293, 196, 322, 212), False, 4.9),  # was 4.5
+    ("eos-stove-de.png", (293, 196, 322, 212), False, 9.7),  # was 0.7
+    ("bwp-sensors.png", (279, 207, 322, 224), False, 19.0),
+    ("bwp-consumption-991-de.png", (240, 266, 307, 286), False, 49.8),  # was 40.8
+    ("bwp-consumption-991-de.png", (240, 390, 307, 410), False, 988.0),  # was 88
+    ("bwp-consumption-991-de.png", (507, 142, 574, 162), False, 989.6),  # was 80.6
     # Fireplace (stove loop) flow and return
     ("fireplace.png", (278, 142, 345, 166), False, 63.0),
     ("fireplace.png", (545, 142, 612, 166), False, 58.0),
@@ -154,6 +164,8 @@ _REGION = {
     [
         ("bwp-consumption-de.png", "bwp_energy_today", 17.9),
         ("bwp-consumption-de.png", "bwp_energy_total", 866.0),
+        ("bwp-consumption-991-de.png", "bwp_energy_today", 0.7),
+        ("bwp-consumption-991-de.png", "bwp_energy_total", 991.0),  # was 91
         ("bwp-heat-yield-de.png", "bwp_heat_today", 57.6),
     ],
 )
@@ -205,8 +217,10 @@ _LANDMARK_SHOTS = {
     "bwp-sensors-de.png": "bwp_sensors",
     "eos-stove-de.png": "eos_stove",
     "eos-stove-glut-de.png": "eos_stove",
+    "eos-stove-nines-de.png": "eos_stove",
     "hotwater-de.png": "hot_water",
     "bwp-consumption-de.png": "bwp_consumption",
+    "bwp-consumption-991-de.png": "bwp_consumption",
     "bwp-heat-yield-de.png": "bwp_heat_yield",
     "screensaver-clock.png": None,
 }
