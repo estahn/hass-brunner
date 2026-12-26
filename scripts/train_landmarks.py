@@ -32,6 +32,7 @@ sys.path.insert(
 )
 import enums as _enums  # noqa: E402
 import regions as _regions  # noqa: E402
+import theme as _theme  # noqa: E402
 import vnc as _vnc  # noqa: E402
 
 OUT = "custom_components/brunner/landmarks.npz"
@@ -69,7 +70,7 @@ def main() -> None:
         if a.save:
             os.makedirs(a.save, exist_ok=True)
             image.save(os.path.join(a.save, f"{screen.name}.png"))
-        refs[screen.name + suffix] = _enums.normalise_region(image, screen.landmark)
+        refs[screen.name + suffix] = _enums.normalise_region(_theme.as_light(image), screen.landmark)
         print(f"seeded landmark {screen.name}{suffix}")
     np.savez_compressed(OUT, **refs)
     print(f"wrote {OUT} ({len(refs)} landmarks)")

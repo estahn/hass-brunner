@@ -6,6 +6,8 @@ from live screen captures, then stores height-normalised bitmaps that the
 runtime matcher (custom_components/brunner/ocr.py) compares against. Tesseract is
 therefore needed only to train; the shipped integration needs just Pillow+numpy.
 
+--variants-only refreshes just VARIANTS (no Tesseract or live captures needed).
+
 Usage: run from the repo root inside the venv after capturing screens into
 scratch/. Edit SAMPLES to point at regions whose digits you can read.
 """
@@ -54,6 +56,25 @@ PINNED = [
 ]
 
 
+# Extra templates next to the main one, for a weight or size it doesn't cover:
+# (variant key, png, box, invert, glyph index within the box). The '9' above is
+# bold; a regular 9 was read as 0 (991 -> 091, 59,7 -> 50,7) or 5 (3,9 -> 3,5).
+VARIANTS = [
+    ("9@regular", "docs/screens/bwp-consumption-991-de.png", (480, 328, 574, 348), False, 0),
+    # The bold '1' of the small setpoint fields was read as 3 (17 -> 37).
+    ("1@bold-small", "docs/screens/heating-circuit-1a.png", (260, 328, 305, 350), False, 0),
+    ("9@small", "docs/screens/eos-stove-9-de.png", (293, 196, 322, 212), False, 2),
+]
+
+
+def variant_templates() -> dict[str, np.ndarray]:
+    out = {}
+    for key, png, box, invert, idx in VARIANTS:
+        ink = binarise(Image.open(png).crop(box), invert)
+        out[key] = normalise(_ocr._segment(ink)[idx].bitmap).astype(np.float32)
+    return out
+
+
 def binarise(crop: Image.Image, invert: bool) -> np.ndarray:
     arr = np.asarray(crop.convert("L"), dtype=np.float32)
     thr = (arr.min() + arr.max()) / 2.0
@@ -97,6 +118,13 @@ def char_boxes(crop: Image.Image) -> list[tuple[str, int, int, int, int]]:
 
 
 def main() -> None:
+    out = "custom_components/brunner/glyphs.npz"
+    if "--variants-only" in sys.argv:  # keep the other templates as they are
+        with np.load(out) as data:
+            kept = {k: data[k] for k in data.files if "@" not in k}
+        np.savez_compressed(out, **kept, **variant_templates())
+        print(f"updated the variants in {out}")
+        return
     samples: dict[str, list[np.ndarray]] = {}
     for png, box, invert in SAMPLES:
         if not os.path.exists(png):
@@ -134,7 +162,7 @@ def main() -> None:
     if missing:
         print(f"!! MISSING digits: {missing!r}")
 
-    out = "custom_components/brunner/glyphs.npz"
+    templates.update(variant_templates())
     np.savez_compressed(out, **templates)
     print(f"wrote {out} ({len(templates)} templates)")
 
