@@ -51,6 +51,12 @@ def icon_box(tap: Tap) -> Box:
     return (left + 8, 8, left + 72, 70)
 
 
+# Where find_icon looks: every cell of the menu bar.
+MENU_BOXES = [
+    icon_box((i * _ICON_WIDTH + _ICON_WIDTH // 2, ICON_TAP_Y)) for i in range(_ICON_CELLS)
+]
+
+
 def icon_key(tab: Tap, tap: Tap) -> str:
     """Reference name of a menu icon; each tab has its own menu."""
     return f"icon:{TABS[tab][0]}:{tap[0] // _ICON_WIDTH}"
