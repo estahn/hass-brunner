@@ -5,10 +5,11 @@ VNC, so each poll navigates to the relevant screens, captures the framebuffer,
 and OCRs fixed regions into values.
 
 A poll only runs while the panel shows its clock screensaver, i.e. nobody is
-using it. If someone is, the poll is skipped (entities keep their last values)
-and retried after the screensaver timeout T, then 2T, 4T, ... up to the scan
-interval (backoff.py). T is measured after each successful poll by watching,
-without touching the panel, for the clock to come back after our last tap.
+using it. If someone is, or opens the BRUNNER app during the poll, it is dropped
+(entities keep their last values) and retried after the screensaver timeout T,
+then 2T, 4T, ... up to the scan interval (backoff.py). T is measured after each
+successful poll by watching, without touching the panel, for the clock to come
+back after our last tap.
 """
 
 from __future__ import annotations
@@ -241,7 +242,7 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             seconds = await measure_screensaver_timeout(
                 showing, last_touch, self._backoff.watch_window()
             )
-        except BrunnerVncError as err:
+        except (BrunnerVncError, PanelInUseError) as err:
             _LOGGER.debug("Brunner: screensaver timeout not measured: %s", err)
             return
         if seconds is None:

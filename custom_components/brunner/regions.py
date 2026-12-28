@@ -65,6 +65,11 @@ TAB_EOS = (230, 465)
 TAB_HEIZUNG = (300, 465)
 TAB_BWP = (370, 465)
 
+# The arrow that scrolls a page up. In a tap sequence it means "go to the first
+# page": it is tapped only while it is showing.
+PAGE_UP = (48, 139)
+PAGE_UP_BOX = (28, 120, 72, 162)
+
 SCREENS: tuple[Screen, ...] = (
     Screen(
         "bwp_sensors",
@@ -146,7 +151,12 @@ SCREENS: tuple[Screen, ...] = (
 # "<n> kWh"; boxes stop just left of the fixed-width "kWh" unit, which otherwise
 # runs into the number in this small font. Cumulative values switch to German
 # digit grouping past 999 ("1.726 kWh"), hence thousands=True.
-_HEAT_YIELD_TAPS = (TAB_HEIZUNG, (280, 45), (497, 398))
+# With a second heat source, such as an oil boiler, the BWP icon opens that one's
+# page; the heat pump's is above it.
+_HEAT_YIELD_TAPS = (TAB_HEIZUNG, (280, 45), PAGE_UP, (497, 398))
+# The rotated page title. Without the scroll arrows above and below it: they are
+# brighter than the title in the dark design and would decide the comparison.
+_TITLE_BOX = (28, 163, 72, 377)
 SCREENS = SCREENS + (
     Screen(
         "bwp_heat_yield",
@@ -154,7 +164,7 @@ SCREENS = SCREENS + (
         regions=(
             Region("bwp_heat_today", (240, 142, 307, 162), thousands=True),
         ),
-        landmark=(28, 120, 72, 400),  # rotated "BWP 13" title
+        landmark=_TITLE_BOX,  # "BWP 13" or "Brunner WP"
     ),
     Screen(
         "bwp_consumption",
@@ -163,7 +173,7 @@ SCREENS = SCREENS + (
             Region("bwp_energy_today", (240, 142, 307, 162), thousands=True),
             Region("bwp_energy_total", (480, 328, 574, 348), thousands=True),
         ),
-        landmark=(28, 120, 72, 400),  # rotated "BWP Verbrauch" title
+        landmark=_TITLE_BOX,  # "BWP Verbrauch"
     ),
 )
 
