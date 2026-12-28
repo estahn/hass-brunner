@@ -13,6 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from PIL import Image
 
@@ -28,7 +29,16 @@ from .buttons import (
 )
 from .enums import EnumMatcher, landmark_matches, load_landmarks
 from .ocr import GlyphOcr
-from .regions import ENUM_SCREENS, SCREENS, TAB_EOS, EnumScreen, Region, Screen
+from .regions import (
+    ENUM_SCREENS,
+    PAGE_UP,
+    PAGE_UP_BOX,
+    SCREENS,
+    TAB_EOS,
+    EnumScreen,
+    Region,
+    Screen,
+)
 from .screensaver import is_screensaver
 from .theme import CONNECTING_BOX, as_light, is_connecting, is_dark
 from .vnc import BrunnerVnc, Frame, capture_once, tap_once
@@ -65,7 +75,22 @@ _WAKE_TAP = (230, 465)
 _MIN_SETTLE = 0.3
 _POLL_STEP = 0.15
 _MAX_WAIT = 2.0
-# While the panel shows "connecting", and for a moment after, it ignores tab taps.
+# The orange bar reads "Fernzugriff" while someone uses the panel remotely with the
+# BRUNNER app. The same bar says "Verbindungsaufbau" while the panel is connecting.
+REMOTE_LANDMARK_KEY = "remote_access"
+REMOTE_LANDMARK_BOX = (490, 458, 580, 472)
+
+# The scroll arrow scores 0.000 in the dark design and 0.019 in the light one,
+# everything else >= 0.13. No system seen so far has more than two pages.
+PAGE_UP_LANDMARK_KEY = "page_up"
+_PAGE_UP_THRESHOLD = 0.04
+_PAGE_UP_TRIES = 3
+
+# The part of the bar that tells both apart. Included in every partial capture, so
+# that each check before a tap notices the app.
+_BAR_BOX = (CONNECTING_BOX[0], CONNECTING_BOX[1], *REMOTE_LANDMARK_BOX[2:])
+
+# While the panel shows "connecting", and for a moment after, it ignores taps.
 # Look again this often, this many times, before giving up on it.
 _WAIT_STEP = 1.0
 _CONNECTING_TRIES = 10
@@ -81,18 +106,48 @@ class UnknownLayoutError(RuntimeError):
 
 
 class PanelInUseError(RuntimeError):
-    """The screensaver isn't showing, so someone may be using the panel."""
+    """Someone is, or may be, using the panel: at the display or with the app."""
 
 
 def screensaver_showing(host: str, port: int) -> bool:
-    """Passive check: one capture, no tap, so it never wakes the panel."""
-    frame = capture_once(host, port)
-    return is_screensaver(Image.frombytes("RGB", (frame.width, frame.height), frame.rgb))
+    """Passive check: one capture, no tap, so it never wakes the panel.
+
+    Raises PanelInUseError if the BRUNNER app is using the panel.
+    """
+    image = _to_image(capture_once(host, port))
+    _stop_if_remote(image)
+    return is_screensaver(image)
 
 
 def _landmark_refs(landmarks: dict, name: str) -> list:
     """All references for a screen: ``name`` plus per-language ``name@xx``."""
     return [v for k, v in landmarks.items() if k == name or k.startswith(name + "@")]
+
+
+@lru_cache(maxsize=1)
+def _remote_refs() -> list:
+    return _landmark_refs(load_landmarks(), REMOTE_LANDMARK_KEY)
+
+
+def _remote_access(image: Image.Image) -> bool:
+    """True while the panel says that someone is using it with the app."""
+    return is_connecting(image) and any(
+        landmark_matches(image, REMOTE_LANDMARK_BOX, ref) for ref in _remote_refs()
+    )
+
+
+def _stop_if_remote(image: Image.Image) -> None:
+    """End the poll, before its next tap, if the BRUNNER app is using the panel."""
+    if _remote_access(image):
+        raise PanelInUseError("the BRUNNER app is using the panel; not scanning")
+
+
+def _page_up_showing(image: Image.Image, landmarks: dict) -> bool:
+    view = as_light(image)
+    return any(
+        landmark_matches(view, PAGE_UP_BOX, ref, threshold=_PAGE_UP_THRESHOLD)
+        for ref in _landmark_refs(landmarks, PAGE_UP_LANDMARK_KEY)
+    )
 
 
 def _modal_present(image: Image.Image, landmarks: dict) -> bool:
@@ -142,21 +197,42 @@ class _Panel:
         return BrunnerVnc(self.host, self.port)
 
     def look(self, vnc: BrunnerVnc, boxes: list[Box] | None = None) -> Image.Image:
-        """Capture ``boxes`` (or everything) on an open connection."""
-        return _to_image(vnc.capture(boxes), boxes, self.blank)
+        """Capture ``boxes`` (or everything) on an open connection.
+
+        Raises PanelInUseError if the BRUNNER app is using the panel.
+        """
+        if boxes is not None:
+            boxes = [*boxes, _BAR_BOX]
+        image = _to_image(vnc.capture(boxes), boxes, self.blank)
+        _stop_if_remote(image)
+        return image
+
+    def look_connected(self, vnc: BrunnerVnc, boxes: list[Box]) -> Image.Image:
+        """Like ``look``, but wait while the panel is connecting: it ignores taps."""
+        image = self.look(vnc, boxes)
+        for _ in range(_CONNECTING_TRIES):
+            if not is_connecting(image):
+                break
+            time.sleep(_WAIT_STEP)
+            image = self.look(vnc, boxes)
+        return image
 
     def grab(self, label: str, boxes: list[Box] | None = None) -> Image.Image:
         """Capture on a new connection and hand the frame to ``on_capture``.
 
         Only ``boxes`` are fetched, unless ``on_capture`` wants to see the frame.
+        Raises PanelInUseError if the BRUNNER app is using the panel.
         """
         if self.on_capture is not None:
             boxes = None
+        elif boxes is not None:
+            boxes = [*boxes, _BAR_BOX]
         image = _to_image(
             capture_once(self.host, self.port, boxes=boxes), boxes, self.blank
         )
         if self.on_capture is not None:
             self.on_capture(label, image)
+        _stop_if_remote(image)
         return image
 
     def save(self, vnc: BrunnerVnc, label: str) -> None:
@@ -236,13 +312,8 @@ def _taps_from(
 
 def _check_tab(panel: _Panel, vnc: BrunnerVnc, tab: Tap, name: str) -> None:
     """Return once ``tab`` can be tapped; raise UnknownLayoutError if it isn't there."""
-    boxes = [TABS[tab][1], CONNECTING_BOX]
-    image = panel.look(vnc, boxes)
-    for _ in range(_CONNECTING_TRIES):
-        if not is_connecting(image):
-            break
-        time.sleep(_WAIT_STEP)
-        image = panel.look(vnc, boxes)
+    boxes = [TABS[tab][1]]
+    image = panel.look_connected(vnc, boxes)
     if tab_visible(image, tab, panel.buttons):
         return
     # Look again before giving up: the frame may be from mid-transition.
@@ -266,7 +337,8 @@ def _locate_icon(
     shows another tab's menu.
     """
     for attempt in range(1, _TAB_TRIES + 1):
-        image = panel.look(vnc, [TABS[tab][1], icon_box(icon)])
+        # Switching tabs can start connecting.
+        image = panel.look_connected(vnc, [TABS[tab][1], icon_box(icon)])
         if tab_active(image, tab, panel.buttons):
             found = find_icon(image, tab, icon, panel.buttons)
             if found is None:  # not in its usual place: look along the whole menu
@@ -290,7 +362,7 @@ def _tap_checked(
 
     The check runs on the connection that then taps, so it is as fresh as can be.
     A menu icon that moved is tapped where it is now. Buttons inside a screen have
-    no reference and are tapped unchecked.
+    no reference and are tapped once the panel is ready for it.
 
     Returns False, without tapping, if a menu icon isn't there. Raises
     UnknownLayoutError if a tab isn't.
@@ -302,8 +374,20 @@ def _tap_checked(
         if found is None:
             return False
         tap = found
+    else:
+        panel.look_connected(vnc, [])
     vnc.tap(*tap, settle=settle)
     return True
+
+
+def _scroll_to_top(panel: _Panel, settle: float) -> None:
+    """Scroll up to the first page, tapping the arrow only while it is showing."""
+    for _ in range(_PAGE_UP_TRIES):
+        with panel.connect() as vnc:
+            image = panel.look_connected(vnc, [PAGE_UP_BOX])
+            if not _page_up_showing(image, panel.landmarks):
+                return
+            vnc.tap(*PAGE_UP, settle=settle)
 
 
 def _tap_path(
@@ -311,6 +395,9 @@ def _tap_path(
 ) -> bool:
     """Tap a sequence, one connection per tap; stop at a button that isn't there."""
     for tap in taps:
+        if tap == PAGE_UP:
+            _scroll_to_top(panel, settle)
+            continue
         with panel.connect() as vnc:
             if not _tap_checked(panel, vnc, tap, tab, name, settle):
                 return False
@@ -396,8 +483,8 @@ def capture_screens(
 
     ``on_capture(label, image)`` gets these frames, in capture order: the
     screensaver check, the dialog checks and the last frame of each navigation
-    attempt (retries are labelled ``<screen>_retry`` and ``<screen>_retry2``). If a button isn't where
-    we expect it, the frame showing that is added as ``<screen>_tabs`` or
+    attempt (retries are labelled ``<screen>_retry`` and ``<screen>_retry2``). If
+    a button isn't where we expect it, the frame showing that is added as ``<screen>_tabs`` or
     ``<screen>_menu``. It runs while the panel is occupied, so it
     should return quickly. Without it only the parts of a screen that get read
     are fetched, which is much faster.
@@ -441,8 +528,9 @@ def capture_screens(
     # Return the panel to a neutral Home screen for the local user.
     try:
         _tap_path(panel, _HOME_TAPS, TAB_EOS, "home", 0.3)
-    except UnknownLayoutError:  # e.g. a dialog just opened; the frames are fine
-        _LOGGER.debug("Brunner: tabs not visible after the poll; not going Home")
+    except (UnknownLayoutError, PanelInUseError) as err:
+        # E.g. a dialog or the BRUNNER app just opened; the frames are fine.
+        _LOGGER.debug("Brunner: not going Home after the poll: %s", err)
     return captures
 
 

@@ -287,8 +287,23 @@ circuits) and #10 (BWP 9, no Solar-PV, two heating circuits).
   read as `fireplace_power`. Its landmark is the hot water label, as Solar-PV is
   optional.
 - Open for these systems: `bwp_heat_today` needs the page title "BWP 13", so not
-  on a BWP 9. On #9 the BWP icon opens the "Viessmann" (oil boiler) page first,
-  so neither energy page is reached. Needs screenshots of those pages.
+  on a BWP 9.
+
+## Second heat source, remote access (2026-12-28)
+From the second set of screenshots in issue #9; not yet confirmed on that panel.
+- **Second heat source**: the BWP icon opens the "Viessmann" (oil boiler) page.
+  The heat pump's page, "Wärmepumpe", is one page up. `PAGE_UP` in a tap sequence
+  taps the up arrow only while it is showing, so other systems are unaffected.
+- The page title is the unit's name: "Brunner WP" there, "BWP 13" elsewhere. The
+  landmark box now covers only the title. With the scroll arrows in it, the
+  "Wärmepumpe" page scored 0.0117 against "Brunner WP" (threshold 0.012); now the
+  closest wrong screen scores 0.035.
+- **"Fernzugriff"** (remote access, same orange bar as "Verbindungsaufbau"): shown
+  while the BRUNNER app uses the panel. The poll stops before its next tap and
+  counts as "panel in use"; the screensaver watch stops too. Our own connections
+  didn't cause it in the 20 frames of a poll on that panel.
+- **Menu icons are ignored while connecting**, like tabs. The reader now also
+  waits after switching tabs, before it taps an icon.
 
 ## Still open
 - Fan % and compressor rev/s: rendered in a ~6px pill font, too small to OCR

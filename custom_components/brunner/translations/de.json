@@ -137,6 +137,27 @@
       "stove_pump": {
         "name": "Ofenpumpe"
       }
+    },
+    "button": {
+      "take_screenshot": {
+        "name": "Screenshot aufnehmen"
+      }
+    },
+    "image": {
+      "screenshot": {
+        "name": "Screenshot"
+      }
+    }
+  },
+  "exceptions": {
+    "poll_running": {
+      "message": "Die Integration liest das Display gerade aus. Versuchen Sie es in etwa zwei Minuten noch einmal."
+    },
+    "screenshot_unreachable": {
+      "message": "Das Display ist nicht erreichbar: {error}"
+    },
+    "screenshot_not_saved": {
+      "message": "Der Screenshot konnte nicht gespeichert werden: {error}"
     }
   }
 }

@@ -81,6 +81,11 @@ CASES = [
     ("heating-circuit-1a.png", (252, 328, 332, 349), False, 17.0),
     ("heating-circuit-1a.png", (519, 204, 599, 225), False, 1.0),
     ("dark-system-overview-de.png", (315, 405, 343, 421), True, 1.4),
+    ("dark-bwp-heat-yield-de.png", (240, 142, 307, 162), True, 0.0),
+    ("dark-bwp-heat-yield-de.png", (240, 204, 307, 224), True, 39.5),
+    ("dark-bwp-consumption-de.png", (240, 142, 307, 162), True, 0.0),
+    ("dark-bwp-consumption-de.png", (240, 204, 307, 224), True, 11.1),
+    ("dark-bwp-consumption-de.png", (480, 328, 574, 348), True, 4156.0),
     # The gap between "1" and "7" used to end the number.
     ("bwp-sensors-17-de.png", (279, 179, 322, 196), False, 17.0),
     # Regular-weight '9' used to read as '0' or '5'.
@@ -237,6 +242,10 @@ _LANDMARK_SHOTS = {
     "dark-system-overview-no-solar-de.png": "system_overview",
     "dark-brunner-eos-de.png": None,
     "dark-hotwater-b-de.png": None,
+    "dark-heat-pump-de.png": None,
+    "dark-viessmann-connecting-de.png": None,
+    "dark-bwp-heat-yield-de.png": "bwp_heat_yield",
+    "dark-bwp-consumption-de.png": "bwp_consumption",
     # The overview behind the dialog; the reader checks for the dialog itself.
     "dark-modal-pin-de.png": "system_overview",
 }
@@ -711,13 +720,18 @@ def _energy(values):
     return {k: values[k] for k in _ENERGY}
 
 
+def _shown(taps):
+    """The taps this panel gets: its pages have no arrow to scroll up with."""
+    return [t for t in taps if t != regions.PAGE_UP]
+
+
 def test_fast_panel_is_read_early_and_consumption_scrolls_on(monkeypatch):
     reader = _load_reader()
     panel = _FakePanel(reader, monkeypatch, delay=0.1)
     seen, values, nav = panel.run(reader)
     assert seen == ["bwp_heat_yield", "bwp_consumption"]
     assert _energy(values) == _ENERGY
-    assert nav == [*panel.screens[0].taps, panel.SCROLL]
+    assert nav == [*_shown(panel.screens[0].taps), panel.SCROLL]
     # Home taps 1.6 s, two in-between taps 2.0 s; well under 1 s per screen.
     # Each of the 8 taps may add 0.05 s for looking at its button first.
     assert panel.now < 1.6 + 2.0 + 2 * 0.7 + 8 * 0.05
@@ -737,7 +751,9 @@ def test_lost_tap_falls_back_to_full_path(monkeypatch):
     seen, values, nav = panel.run(reader)
     assert seen == ["bwp_heat_yield", "bwp_consumption", "bwp_consumption_retry"]
     assert _energy(values) == _ENERGY
-    assert nav == [*panel.screens[0].taps, panel.SCROLL, *panel.screens[1].taps]
+    assert nav == _shown(
+        [*panel.screens[0].taps, panel.SCROLL, *panel.screens[1].taps]
+    )
 
 
 def test_shortcut_not_used_when_previous_screen_unconfirmed(monkeypatch):
@@ -751,7 +767,7 @@ def test_shortcut_not_used_when_previous_screen_unconfirmed(monkeypatch):
     ]
     assert values["bwp_heat_today"] is None
     assert values["bwp_energy_today"] == 17.9
-    assert nav[9:] == list(panel.screens[1].taps)
+    assert nav[9:] == _shown(panel.screens[1].taps)
 
 
 def test_tap_dropped_twice_in_a_row_is_recovered(monkeypatch):
@@ -822,7 +838,9 @@ def test_partial_frames_read_the_same_values(monkeypatch):
     panel.run(reader)  # with a hook: complete frames, except to check buttons
     button_boxes = [b for b in panel.requested if b is not None]
     assert panel.requested.count(None) >= 5  # dialog check, 2 per screen
-    assert all(len(b) == 2 for b in button_boxes)
+    assert all(len(b) <= 3 for b in button_boxes)
+    # Every check before a tap also looks for the BRUNNER app.
+    assert all(reader._BAR_BOX in b for b in button_boxes)
 
 
 def test_vnc_partial_capture_waits_for_every_box():
@@ -992,6 +1010,8 @@ def test_known_layout_taps_every_screen(monkeypatch):
     nav = list(screens[0].taps)
     for previous, screen in zip(screens, screens[1:], strict=False):
         nav += reader._taps_from(previous, screen)
+    # This panel's pages never have an arrow to scroll up with.
+    nav = [t for t in nav if t != regions.PAGE_UP]
     expected = [_WAKE_TAP, *home, *nav, *home]
     assert panel.taps == expected
 
@@ -1023,8 +1043,36 @@ def test_dark_design_detected(screenshot):
 
 def test_connecting_bar_detected():
     shots = [f for f in os.listdir(_SCREENS) if _shot(f).size == (640, 480)]
-    assert [f for f in shots if theme.is_connecting(_shot(f))] == [
-        "dark-system-overview-connecting-de.png"
+    assert sorted(f for f in shots if theme.is_connecting(_shot(f))) == [
+        # The same bar, but "Fernzugriff"; see test_remote_access_detected.
+        "dark-bwp-consumption-de.png",
+        "dark-bwp-heat-yield-de.png",
+        "dark-system-overview-connecting-de.png",
+        "dark-viessmann-connecting-de.png",
+    ]
+
+
+def test_remote_access_detected():
+    reader = _load_reader()
+    shots = [f for f in os.listdir(_SCREENS) if _shot(f).size == (640, 480)]
+    assert sorted(f for f in shots if reader._remote_access(_shot(f))) == [
+        "dark-bwp-consumption-de.png",
+        "dark-bwp-heat-yield-de.png",
+    ]
+
+
+def test_page_up_arrow_detected():
+    reader = _load_reader()
+    landmarks = reader.load_landmarks()
+    shots = [f for f in os.listdir(_SCREENS) if _shot(f).size == (640, 480)]
+    assert sorted(f for f in shots if reader._page_up_showing(_shot(f), landmarks)) == [
+        "bwp-consumption-991-de.png",
+        "bwp-consumption-de.png",
+        "dark-bwp-consumption-de.png",
+        "dark-hotwater-b-de.png",
+        "dark-viessmann-connecting-de.png",
+        "heating-circuit-1b.png",
+        "hotwater-b.png",
     ]
 
 
@@ -1244,3 +1292,127 @@ def test_unfetched_parts_never_look_like_a_button(blank):
     for screen in reader.SCREENS + reader.ENUM_SCREENS:
         if reader.is_icon(screen.taps[1]):
             assert reader.find_icon(empty, screen.taps[0], screen.taps[1], refs) is None
+
+
+class _TwoHeatSources:
+    """Issue #9: the BWP icon opens the oil boiler, the heat pump is one page up.
+
+    While ``connecting`` frames remain after a tap on the Heizung tab, the panel
+    ignores taps. With ``remote_after``, someone opens the BRUNNER app after that
+    many taps.
+    """
+
+    _NEXT = {
+        ("overview", (280, 45)): "viessmann",
+        ("viessmann", (48, 139)): "pump",
+        ("pump", (497, 398)): "yield",
+        ("yield", (48, 398)): "consumption",
+    }
+    _SHOTS = {
+        "eos": "dark-eos-stove-de.png",
+        "overview": "dark-system-overview-de.png",
+        "viessmann": "dark-viessmann-connecting-de.png",
+        "pump": "dark-heat-pump-de.png",
+        "yield": "dark-bwp-heat-yield-de.png",
+        "consumption": "dark-bwp-consumption-de.png",
+    }
+    _BAR = (400, 450, 590, 480)
+
+    def __init__(self, reader, monkeypatch, connecting=0, remote_after=None):
+        self.page, self.awake, self.taps = "eos", False, []
+        self._connecting, self._wait, self._remote_after = connecting, 0, remote_after
+        monkeypatch.setattr(reader, "capture_once", self._capture)
+        monkeypatch.setattr(reader, "tap_once", self._tap)
+        monkeypatch.setattr(
+            reader, "BrunnerVnc", _fake_vnc(self._tap, lambda boxes: self._capture("h", 0))
+        )
+        monkeypatch.setattr(reader, "time", _FakeClock())
+
+    def _tap(self, host, port, x, y, settle=0):
+        self.taps.append((x, y))
+        if not self.awake:
+            self.awake = True
+        elif self._wait:
+            pass
+        elif (x, y) == TAB_EOS:
+            self.page = "eos"
+        elif (x, y) == TAB_HEIZUNG:
+            self.page, self._wait = "overview", self._connecting
+        else:
+            self.page = self._NEXT.get((self.page, (x, y)), self.page)
+
+    def _capture(self, host, port, boxes=None):
+        from types import SimpleNamespace
+
+        if self.awake:
+            im = _shot(self._SHOTS[self.page])
+            if self._remote_after is not None and len(self.taps) >= self._remote_after:
+                bar = "dark-bwp-heat-yield-de.png"
+            elif self._wait:
+                self._wait -= 1
+                bar = "dark-system-overview-connecting-de.png"
+            else:
+                bar = "dark-system-overview-de.png"
+            im.paste(_shot(bar).crop(self._BAR), self._BAR[:2])
+        else:
+            im = _shot("screensaver-analog.png")
+        return SimpleNamespace(width=im.width, height=im.height, rgb=im.tobytes())
+
+
+def _energy_screens(reader):
+    names = ("bwp_heat_yield", "bwp_consumption")
+    return tuple(s for s in reader.SCREENS if s.name in names)
+
+
+@pytest.mark.parametrize("on_capture", [None, lambda label, im: None])
+@pytest.mark.parametrize("connecting", [0, 3])
+def test_heat_pump_energy_with_a_second_heat_source(monkeypatch, connecting, on_capture):
+    reader = _load_reader()
+    panel = _TwoHeatSources(reader, monkeypatch, connecting)
+    captures = reader.capture_screens("h", 0, screens=_energy_screens(reader), on_capture=on_capture)
+    values = reader.parse_screens(
+        captures, ocr=ocr.GlyphOcr.load(_GLYPHS), enum_matcher=None
+    )
+    assert values["bwp_heat_today"] == 0.0
+    assert values["bwp_energy_today"] == 0.0
+    assert values["bwp_energy_total"] == 4156.0
+    # No retry: nothing was tapped while the panel ignored it.
+    assert panel.taps == [
+        _WAKE_TAP, TAB_EOS, (40, 45), TAB_HEIZUNG, (280, 45), regions.PAGE_UP,
+        (497, 398), (48, 398), TAB_EOS, (40, 45),
+    ]
+
+
+# After the wake tap, and before each kind of tap: tab, icon, arrow, in-screen button.
+@pytest.mark.parametrize("on_capture", [None, lambda label, im: None])
+@pytest.mark.parametrize("remote_after", range(1, 8))
+def test_poll_stops_when_the_app_takes_over(monkeypatch, remote_after, on_capture):
+    reader = _load_reader()
+    panel = _TwoHeatSources(reader, monkeypatch, remote_after=remote_after)
+    with pytest.raises(reader.PanelInUseError):
+        reader.capture_screens("h", 0, screens=_energy_screens(reader), on_capture=on_capture)
+    assert len(panel.taps) == remote_after
+
+
+def test_app_opened_after_the_last_screen_keeps_the_values(monkeypatch):
+    reader = _load_reader()
+    panel = _TwoHeatSources(reader, monkeypatch)
+    look = reader._wait_for_screen
+
+    def then_open_app(panel_, vnc, screen, refs):
+        result = look(panel_, vnc, screen, refs)
+        if screen.name == "bwp_consumption":
+            panel._remote_after = 0
+        return result
+
+    monkeypatch.setattr(reader, "_wait_for_screen", then_open_app)
+    captures = reader.capture_screens("h", 0, screens=_energy_screens(reader))
+    assert [c.confirmed for c in captures] == [True, True]
+    assert panel.taps[-1] == (48, 398)  # not sent Home while the app is in use
+
+
+def test_screensaver_watch_stops_when_the_app_is_in_use(monkeypatch):
+    reader = _load_reader()
+    _TwoHeatSources(reader, monkeypatch, remote_after=0).awake = True
+    with pytest.raises(reader.PanelInUseError):
+        reader.screensaver_showing("h", 0)

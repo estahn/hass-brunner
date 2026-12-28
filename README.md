@@ -44,7 +44,7 @@ where the screens look like the ones it was built from.
 | Setup | Status |
 | --- | --- |
 | BWP 13 green heat pump, EOS wood stove (Kachelofen), BHZ, Solar-PV, one heating circuit; Touchdisplay in German and English | ✅ Tested daily |
-| Dark design (Touchdisplay 2.0), BWP 9, no Solar-PV, two heating circuits (the first is read) | 🧪 Built from users' screenshots, not yet confirmed on a real display; heat pump energy values may be missing |
+| Dark design (Touchdisplay 2.0), BWP 9, no Solar-PV, an oil boiler as second heat source, two heating circuits (the first is read) | 🧪 Built from users' screenshots, not yet confirmed on a real display; heat pump energy values may be missing |
 | Other BWP models, other units | ❓ Untested: may work partly or not at all |
 | Other display firmware or languages | ❓ Untested: may not work at all |
 
@@ -57,8 +57,8 @@ where the screens look like the ones it was built from.
 > disable the integration if it does something unexpected.
 
 Values that a setup doesn't have, or that sit somewhere else on its screens,
-show as *unknown* or wrong. **Help add your setup:** turn on
-[saving screenshots](#troubleshooting), let one poll run, and
+show as *unknown* or wrong. **Help add your setup:**
+[take a screenshot](#take-a-screenshot) of each screen and
 [open a bug report](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
 with the PNGs and what each screen should read.
 
@@ -171,6 +171,16 @@ Touchdisplay, so you can compare.
 
 </details>
 
+<details>
+<summary><b>Diagnostics</b>: 1 button, 1 image</summary>
+
+| Entity | |
+| --- | --- |
+| Take screenshot | Saves what the display is showing, see [below](#take-a-screenshot) |
+| Screenshot | The last screenshot taken with the button |
+
+</details>
+
 Text sensors (status, mode, defrost, stove state) only recognise states that
 have been captured so far; others show as *unknown* until they are added.
 [docs/sensor-map.md](docs/sensor-map.md) has every mapped screen and value.
@@ -205,6 +215,10 @@ integration reads the screen the way you would:
 > while the display shows its clock screensaver. If someone is using the panel,
 > the integration waits until the screensaver is back (it learns how long the
 > panel takes to time out), and the entities keep their last values meanwhile.
+>
+> The BRUNNER app shows and controls the same screen. If the display shows
+> "Fernzugriff" (remote access) during a read, the integration stops and tries
+> again later.
 
 ## Troubleshooting
 
@@ -215,6 +229,20 @@ as a numbered PNG and a `run.json` with the outcome and the values read. Polls
 skipped because someone was using the panel aren't saved. Please
 [open a bug report](https://github.com/estahn/hass-brunner/issues/new?template=bug_report.yml)
 with the PNG of the affected screen, then turn the option off again.
+
+### Take a screenshot
+
+To record any screen, including ones the integration doesn't visit:
+
+1. Open the screen on the Touchdisplay.
+2. Before the screensaver starts (often after a minute), press **Take
+   screenshot** on the **Brunner Heating** device page in Home Assistant (a phone works well).
+3. Open the **Screenshot** entity to see the picture and save it from there.
+
+This only copies the picture; it never taps the display. Every screenshot is also
+kept as a PNG in `/config/brunner_screenshots/<entry id>/manual/`. The button
+works even if the integration doesn't recognise your display. While a poll is
+running it shows an error instead, because the poll is switching screens.
 
 **The log says *display layout not recognised*.** Your panel's tabs differ from
 the ones the integration knows, or a dialog was open. It didn't tap any further,
@@ -278,9 +306,9 @@ custom_components/brunner/
   screensaver.py    clock screensaver detection
   backoff.py        retry timing while the panel is in use
   counters.py       energy counter spike guard
-  screenshots.py    optional per-poll screenshot saving
+  screenshots.py    saves screenshots, per poll or by hand
   coordinator.py    poll loop
-  sensor.py, binary_sensor.py, config_flow.py
+  sensor.py, binary_sensor.py, button.py, image.py, config_flow.py
 docs/sensor-map.md  every mapped screen, value and entity
 docs/screens/       reference screenshots (also used by the tests)
 scripts/            capture, probe and training tools

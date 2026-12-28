@@ -137,6 +137,27 @@
       "stove_pump": {
         "name": "Stove pump"
       }
+    },
+    "button": {
+      "take_screenshot": {
+        "name": "Take screenshot"
+      }
+    },
+    "image": {
+      "screenshot": {
+        "name": "Screenshot"
+      }
+    }
+  },
+  "exceptions": {
+    "poll_running": {
+      "message": "The integration is reading the display right now. Try again in about two minutes."
+    },
+    "screenshot_unreachable": {
+      "message": "Could not reach the display: {error}"
+    },
+    "screenshot_not_saved": {
+      "message": "Could not save the screenshot: {error}"
     }
   }
 }

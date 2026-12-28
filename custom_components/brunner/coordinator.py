@@ -5,10 +5,11 @@ VNC, so each poll navigates to the relevant screens and captures them all, then
 releases the panel and OCRs fixed regions of the frames into values.
 
 A poll only runs while the panel shows its clock screensaver, i.e. nobody is
-using it. If someone is, the poll is skipped (entities keep their last values)
-and retried after the screensaver timeout T, then 2T, 4T, ... up to the scan
-interval (backoff.py). T is measured after each successful poll by watching,
-without touching the panel, for the clock to come back after our last tap.
+using it. If someone is, or opens the BRUNNER app during the poll, it is dropped
+(entities keep their last values) and retried after the screensaver timeout T,
+then 2T, 4T, ... up to the scan interval (backoff.py). T is measured after each
+successful poll by watching, without touching the panel, for the clock to come
+back after our last tap.
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from PIL import Image
 
 from .backoff import ScreensaverBackoff, measure_screensaver_timeout
 from .const import (
@@ -33,6 +36,7 @@ from .const import (
     DEFAULT_SAVE_SCREENSHOTS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SCREENSHOT_RETENTION,
+    DOMAIN,
     SCREENSHOT_DIR,
 )
 from .counters import guard_counters
@@ -46,8 +50,14 @@ from .reader import (
     parse_screens,
     screensaver_showing,
 )
-from .screenshots import OUTCOME_OK, OUTCOME_PANEL_IN_USE, RunRecorder
-from .vnc import BrunnerVncError
+from .screenshots import (
+    OUTCOME_OK,
+    OUTCOME_PANEL_IN_USE,
+    RunRecorder,
+    Screenshot,
+    save_manual,
+)
+from .vnc import BrunnerVncError, capture_once
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +79,9 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
         # monotonic time of our last tap, set by a successful poll
         self._last_touch: float | None = None
         self._watch_task: asyncio.Task | None = None
+        self._polling = False
+        # The last screenshot taken with the button
+        self.screenshot: Screenshot | None = None
         # Optional per-run screenshot folders (off by default).
         self._save_screenshots: bool = entry.options.get(
             CONF_SAVE_SCREENSHOTS, DEFAULT_SAVE_SCREENSHOTS
@@ -92,6 +105,7 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
     async def _async_update_data(self) -> dict[str, object]:
         # Our own taps would end a running timeout measurement early.
         self._stop_watch()
+        self._polling = True
         try:
             values = await self.hass.async_add_executor_job(self._poll)
         except PanelInUseError:
@@ -109,6 +123,8 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
                 # Nothing read yet: entities stay unknown until the first poll.
                 return {}
             return self.data
+        finally:
+            self._polling = False
         self._backoff.poll_succeeded()
         self.update_interval = self._scan_interval
         self._start_watch()
@@ -121,6 +137,39 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             )
         self._last_scan = now
         return values
+
+    async def async_take_screenshot(self) -> None:
+        """Save what the panel is showing right now, without tapping anything."""
+        if self._polling:
+            # The poll is switching screens: this isn't the page the user opened.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="poll_running"
+            )
+        try:
+            self.screenshot = await self.hass.async_add_executor_job(
+                self._take_screenshot
+            )
+        except BrunnerVncError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="screenshot_unreachable",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        except OSError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="screenshot_not_saved",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        self.async_update_listeners()
+
+    def _take_screenshot(self) -> Screenshot:
+        try:
+            frame = capture_once(self._host, self._port)
+        except OSError as err:  # connection lost halfway; not a disk problem
+            raise BrunnerVncError(str(err)) from err
+        image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+        return save_manual(self._screenshot_dir, image, dt_util.now())
 
     def _poll(self) -> dict[str, object]:
         """Blocking poll: capture every screen, then OCR the frames.
@@ -194,7 +243,7 @@ class BrunnerCoordinator(DataUpdateCoordinator[dict[str, object]]):
             seconds = await measure_screensaver_timeout(
                 showing, last_touch, self._backoff.watch_window()
             )
-        except BrunnerVncError as err:
+        except (BrunnerVncError, PanelInUseError) as err:
             _LOGGER.debug("Brunner: screensaver timeout not measured: %s", err)
             return
         if seconds is None:
