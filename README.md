@@ -44,7 +44,7 @@ where the screens look like the ones it was built from.
 | Setup | Status |
 | --- | --- |
 | BWP 13 green heat pump, EOS wood stove (Kachelofen), BHZ, Solar-PV, one heating circuit; Touchdisplay in German and English | ✅ Tested daily |
-| Dark design (Touchdisplay 2.0), BWP 9, no Solar-PV, two heating circuits (the first is read) | 🧪 Built from users' screenshots, not yet confirmed on a real display; heat pump energy values may be missing |
+| Dark design (Touchdisplay 2.0), BWP 9, no Solar-PV, an oil boiler as second heat source, two heating circuits (the first is read) | 🧪 Built from users' screenshots, not yet confirmed on a real display; heat pump energy values may be missing |
 | Other BWP models, other units | ❓ Untested: may work partly or not at all |
 | Other display firmware or languages | ❓ Untested: may not work at all |
 
@@ -214,6 +214,10 @@ integration reads the screen the way you would:
 > while the display shows its clock screensaver. If someone is using the panel,
 > the integration waits until the screensaver is back (it learns how long the
 > panel takes to time out), and the entities keep their last values meanwhile.
+>
+> The BRUNNER app shows and controls the same screen. If the display shows
+> "Fernzugriff" (remote access) during a read, the integration stops and tries
+> again later.
 
 ## Troubleshooting
 

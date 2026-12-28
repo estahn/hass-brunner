@@ -48,7 +48,7 @@ der sie entwickelt wurde.
 | Anlage | Status |
 | --- | --- |
 | Wärmepumpe BWP 13 green, Kachelofen EOS, BHZ, Solar-PV, ein Heizkreis; Touchdisplay auf Deutsch und Englisch | ✅ Täglich getestet |
-| Dunkles Design (Touchdisplay 2.0), BWP 9, ohne Solar-PV, zwei Heizkreise (der erste wird gelesen) | 🧪 Anhand von Screenshots von Nutzern umgesetzt, noch nicht an einem echten Display bestätigt; Energiewerte der Wärmepumpe fehlen eventuell |
+| Dunkles Design (Touchdisplay 2.0), BWP 9, ohne Solar-PV, Ölkessel als zweiter Wärmeerzeuger, zwei Heizkreise (der erste wird gelesen) | 🧪 Anhand von Screenshots von Nutzern umgesetzt, noch nicht an einem echten Display bestätigt; Energiewerte der Wärmepumpe fehlen eventuell |
 | Andere BWP-Modelle, andere Geräte | ❓ Ungetestet: funktioniert eventuell nur teilweise oder gar nicht |
 | Andere Display-Firmware oder andere Sprachen | ❓ Ungetestet: funktioniert eventuell gar nicht |
 
@@ -231,6 +231,10 @@ würden:
 > jemand das Display, wartet die Integration, bis der Bildschirmschoner wieder
 > erscheint (sie lernt, wie lange das Display bis dahin braucht). Die Entitäten
 > behalten in der Zwischenzeit ihre letzten Werte.
+>
+> Die BRUNNER-App zeigt und bedient denselben Bildschirm. Zeigt das Display
+> während einer Abfrage „Fernzugriff“, bricht die Integration ab und versucht es
+> später erneut.
 
 ## Fehlerbehebung
 

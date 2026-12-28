@@ -9,13 +9,23 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from functools import lru_cache
 
 from PIL import Image
 
 from .buttons import TABS, find_icon, is_icon, load_buttons, tab_active, tab_visible
 from .enums import EnumMatcher, landmark_matches, load_landmarks
 from .ocr import GlyphOcr
-from .regions import ENUM_SCREENS, SCREENS, TAB_EOS, EnumScreen, Region, Screen
+from .regions import (
+    ENUM_SCREENS,
+    PAGE_UP,
+    PAGE_UP_BOX,
+    SCREENS,
+    TAB_EOS,
+    EnumScreen,
+    Region,
+    Screen,
+)
 from .screensaver import is_screensaver
 from .theme import as_light, is_connecting, is_dark
 from .vnc import capture_once, tap_once
@@ -39,7 +49,18 @@ MODAL_THRESHOLD = 0.03
 _MODAL_ESC_TAP = (410, 412)
 
 
-# While the panel shows "connecting", and for a moment after, it ignores tab taps.
+# The orange bar reads "Fernzugriff" while someone uses the panel remotely with the
+# BRUNNER app. The same bar says "Verbindungsaufbau" while the panel is connecting.
+REMOTE_LANDMARK_KEY = "remote_access"
+REMOTE_LANDMARK_BOX = (490, 458, 580, 472)
+
+# The scroll arrow scores 0.000 in the dark design and 0.019 in the light one,
+# everything else >= 0.13. No system seen so far has more than two pages.
+PAGE_UP_LANDMARK_KEY = "page_up"
+_PAGE_UP_THRESHOLD = 0.04
+_PAGE_UP_TRIES = 3
+
+# While the panel shows "connecting", and for a moment after, it ignores taps.
 # Look again this often, this many times, before giving up on it.
 _WAIT_STEP = 1.0
 _CONNECTING_TRIES = 10
@@ -61,18 +82,40 @@ class UnknownLayoutError(RuntimeError):
 
 
 class PanelInUseError(RuntimeError):
-    """The screensaver isn't showing, so someone may be using the panel."""
+    """Someone is, or may be, using the panel: at the display or with the app."""
 
 
 def screensaver_showing(host: str, port: int) -> bool:
-    """Passive check: one capture, no tap, so it never wakes the panel."""
-    frame = capture_once(host, port)
-    return is_screensaver(Image.frombytes("RGB", (frame.width, frame.height), frame.rgb))
+    """Passive check: one capture, no tap, so it never wakes the panel.
+
+    Raises PanelInUseError if the BRUNNER app is using the panel.
+    """
+    return is_screensaver(_grab(host, port, "screensaver", None))
 
 
 def _landmark_refs(landmarks: dict, name: str) -> list:
     """All references for a screen: ``name`` plus per-language ``name@xx``."""
     return [v for k, v in landmarks.items() if k == name or k.startswith(name + "@")]
+
+
+@lru_cache(maxsize=1)
+def _remote_refs() -> list:
+    return _landmark_refs(load_landmarks(), REMOTE_LANDMARK_KEY)
+
+
+def _remote_access(image: Image.Image) -> bool:
+    """True while the panel says that someone is using it with the app."""
+    return is_connecting(image) and any(
+        landmark_matches(image, REMOTE_LANDMARK_BOX, ref) for ref in _remote_refs()
+    )
+
+
+def _page_up_showing(image: Image.Image, landmarks: dict) -> bool:
+    view = as_light(image)
+    return any(
+        landmark_matches(view, PAGE_UP_BOX, ref, threshold=_PAGE_UP_THRESHOLD)
+        for ref in _landmark_refs(landmarks, PAGE_UP_LANDMARK_KEY)
+    )
 
 
 def _modal_present(image: Image.Image, landmarks: dict) -> bool:
@@ -87,11 +130,17 @@ CaptureHook = Callable[[str, Image.Image], None]
 
 
 def _grab(host: str, port: int, label: str, on_capture: CaptureHook | None) -> Image.Image:
-    """Capture the framebuffer as an image and hand it to ``on_capture``."""
+    """Capture the framebuffer as an image and hand it to ``on_capture``.
+
+    Raises PanelInUseError if the BRUNNER app is using the panel, which ends the
+    poll before its next tap.
+    """
     frame = capture_once(host, port)
     image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
     if on_capture is not None:
         on_capture(label, image)
+    if _remote_access(image):
+        raise PanelInUseError("the BRUNNER app is using the panel; not scanning")
     return image
 
 
@@ -106,6 +155,16 @@ def _grab_until(host, port, label, on_capture, tries, accept):
     if on_capture is not None:
         on_capture(label, image)
     return image
+
+
+def _wait_connected(host, port, image, label, on_capture):
+    """Wait while the panel is connecting. Returns the latest frame."""
+    if not is_connecting(image):
+        return image
+    return _grab_until(
+        host, port, f"{label}_connecting", on_capture, _CONNECTING_TRIES,
+        lambda im: not is_connecting(im),
+    )
 
 
 def _read_region(ocr: GlyphOcr, image: Image.Image, dark: bool, region: Region):
@@ -125,11 +184,7 @@ def _tap_tab(host, port, tab, image, buttons, label, settle, on_capture=None):
     Returns the frame after the tap, which may still show another tab if the panel
     ignored it. Raises UnknownLayoutError, without tapping, if the tab isn't there.
     """
-    if is_connecting(image):
-        image = _grab_until(
-            host, port, f"{label}_connecting", on_capture, _CONNECTING_TRIES,
-            lambda im: not is_connecting(im),
-        )
+    image = _wait_connected(host, port, image, label, on_capture)
     if not tab_visible(image, tab, buttons):
         # Look again before giving up: the frame may be from mid-transition.
         time.sleep(settle)
@@ -141,10 +196,23 @@ def _tap_tab(host, port, tab, image, buttons, label, settle, on_capture=None):
                 "tapping any further"
             )
     tap_once(host, port, *tab, settle=settle)
-    return _grab_until(
+    image = _grab_until(
         host, port, f"{label}_menu", on_capture, _TAB_TRIES,
         lambda im: tab_active(im, tab, buttons),
     )
+    # Switching tabs can start connecting; a menu icon tapped meanwhile is ignored.
+    return _wait_connected(host, port, image, label, on_capture)
+
+
+def _scroll_to_top(host, port, landmarks, name, settle, on_capture=None):
+    """Scroll up to the first page. Returns the latest frame."""
+    for _ in range(_PAGE_UP_TRIES):
+        image = _grab(host, port, f"{name}_page", on_capture)
+        image = _wait_connected(host, port, image, name, on_capture)
+        if not _page_up_showing(image, landmarks):
+            break
+        tap_once(host, port, *PAGE_UP, settle=settle)
+    return image
 
 
 def _go_home(host, port, image, buttons, settle, on_capture=None):
@@ -156,7 +224,9 @@ def _go_home(host, port, image, buttons, settle, on_capture=None):
     return image
 
 
-def _run_taps(host, port, taps, image, buttons, name, settle, on_capture=None):
+def _run_taps(
+    host, port, taps, image, buttons, landmarks, name, settle, on_capture=None
+):
     """Run a screen's tap sequence, checking each tab and menu icon first.
 
     A menu icon that moved is tapped where it is now. Returns ``(image, done)``.
@@ -170,6 +240,9 @@ def _run_taps(host, port, taps, image, buttons, name, settle, on_capture=None):
             image = _tap_tab(host, port, tab, image, buttons, name, settle, on_capture)
             if not tab_active(image, tab, buttons):
                 return image, False
+            continue
+        if tap == PAGE_UP:
+            image = _scroll_to_top(host, port, landmarks, name, settle, on_capture)
             continue
         if is_icon(tap):
             tap = find_icon(image, tab, tap, buttons) if tab is not None else None
@@ -195,7 +268,7 @@ def _navigate_and_capture(
     refs = _landmark_refs(landmarks, name)
     for attempt in (1, 2):
         image, done = _run_taps(
-            host, port, taps, image, buttons, name, settle, on_capture
+            host, port, taps, image, buttons, landmarks, name, settle, on_capture
         )
         if not done:
             _LOGGER.debug(
@@ -239,7 +312,8 @@ def read_all(
     ``on_screen(name, image)`` gets the final frame of each screen read.
     ``on_capture(label, image)`` gets every frame acted on, in capture order: the
     screensaver check, the dialog checks, the menu of each tab tapped
-    (``<screen>_menu``), a wait for the panel to connect
+    (``<screen>_menu``), a page that may have to be scrolled up
+    (``<screen>_page``), a wait for the panel to connect
     (``<screen>_connecting``) and each navigation attempt (a retry is labelled
     ``<screen>_retry``). Used to save screenshots per run.
     """
