@@ -59,6 +59,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: pip install -r requirements-test-ha.txt
+      # pip ignores the versions Home Assistant pins only in its constraints file
+      # (e.g. habluetooth) and takes the newest, which can break the test plugin.
+      # Install again against the file shipped with the Home Assistant just installed.
+      - run: >-
+          pip install -r requirements-test-ha.txt
+          -c "$(python -c 'import homeassistant; print(homeassistant.__path__[0])')/package_constraints.txt"
       - run: pytest tests/test_setup_mocked.py -q -o asyncio_mode=auto
